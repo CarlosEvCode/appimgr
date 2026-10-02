@@ -1,0 +1,15 @@
+# Documentation
+docs/
+
+# Rust build artifacts
+target/
+Cargo.lock
+
+# Go build artifacts
+bin/
+dist/
+
+# OS / Temporary
+*.log
+*.tmp
+.DS_Store
