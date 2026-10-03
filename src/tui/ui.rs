@@ -838,22 +838,21 @@ fn draw_config_modal(
 
 fn draw_confirm_delete_modal(f: &mut Frame, area: Rect, app_name: &str, state: &AppState) {
     let t = &state.theme;
-    let modal_area = centered_rect(50, 30, area);
+    let modal_area = centered_rect(44, 20, area);
     f.render_widget(Clear, modal_area);
 
     let block = Block::default()
-        .title(" Confirm Uninstallation ")
+        .title(" Uninstall ")
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(t.red));
 
     let lines = vec![
-        Line::from(Span::styled(format!("Are you sure you want to uninstall '{}'?", app_name), Style::default().fg(t.bright_fg))),
-        Line::from(Span::styled("This will remove the AppImage, binary wrapper, icon, and desktop entry.", Style::default().fg(t.dark_fg))),
+        Line::from(Span::styled(format!("Uninstall '{}'?", app_name), Style::default().fg(t.bright_fg).add_modifier(Modifier::BOLD))),
         Line::from(""),
         Line::from(vec![
             Span::styled(" [y / Enter] ", Style::default().fg(t.red).add_modifier(Modifier::BOLD)),
-            Span::styled("Confirm Uninstall    ", Style::default().fg(t.foreground)),
+            Span::styled("Uninstall    ", Style::default().fg(t.foreground)),
             Span::styled(" [n / Esc] ", Style::default().fg(t.green)),
             Span::styled("Cancel", Style::default().fg(t.foreground)),
         ]),
