@@ -1,0 +1,455 @@
+use crate::engine::zsync::ZsyncClient;
+use crate::models::{AppEntry, UpdateSource};
+use anyhow::{anyhow, Context, Result};
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Deserialize)]
+pub struct GithubReleaseAsset {
+    pub name: String,
+    pub browser_download_url: String,
+    pub size: u64,
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Deserialize)]
+pub struct GithubRelease {
+    pub tag_name: String,
+    pub name: Option<String>,
+    pub prerelease: bool,
+    pub assets: Vec<GithubReleaseAsset>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateCheckResult {
+    pub update_available: bool,
+    pub current_version: String,
+    pub latest_version: String,
+    pub download_url: Option<String>,
+    pub zsync_url: Option<String>,
+}
+
+pub struct UpdateEngine;
+
+impl UpdateEngine {
+    pub async fn check_update(entry: &AppEntry) -> Result<UpdateCheckResult> {
+        let current_version = entry.version.clone();
+
+        match &entry.update_source {
+            UpdateSource::GithubZsync { owner, repo, tag, zsync_asset } => {
+                let release = Self::fetch_best_github_release(owner, repo, Some(tag), Some(zsync_asset)).await?;
+                
+                let (best_appimage, best_zsync) = Self::find_best_appimage_asset(
+                    &release.assets,
+                    Some(zsync_asset),
+                    &entry.slug,
+                );
+
+                let matched_asset_name = best_zsync
+                    .map(|a| a.name.clone())
+                    .or_else(|| best_appimage.map(|a| a.name.clone()))
+                    .unwrap_or_default();
+
+                let latest_version = Self::extract_version_from_release(&release.tag_name, &matched_asset_name);
+                let has_download_target = best_zsync.is_some() || best_appimage.is_some();
+                let is_newer = Self::is_newer_version(&current_version, &latest_version);
+
+                Ok(UpdateCheckResult {
+                    update_available: is_newer && has_download_target,
+                    current_version,
+                    latest_version,
+                    download_url: best_appimage.map(|a| a.browser_download_url.clone()),
+                    zsync_url: best_zsync.map(|a| a.browser_download_url.clone()),
+                })
+            }
+            UpdateSource::GithubRelease { owner, repo, asset_pattern } => {
+                let release = Self::fetch_best_github_release(owner, repo, None, asset_pattern.as_deref()).await?;
+                
+                let (best_appimage, best_zsync) = Self::find_best_appimage_asset(
+                    &release.assets,
+                    asset_pattern.as_deref(),
+                    &entry.slug,
+                );
+
+                let matched_asset_name = best_appimage
+                    .map(|a| a.name.clone())
+                    .or_else(|| best_zsync.map(|a| a.name.clone()))
+                    .unwrap_or_default();
+
+                let latest_version = Self::extract_version_from_release(&release.tag_name, &matched_asset_name);
+                let has_download_target = best_appimage.is_some() || best_zsync.is_some();
+                let is_newer = Self::is_newer_version(&current_version, &latest_version);
+
+                Ok(UpdateCheckResult {
+                    update_available: is_newer && has_download_target,
+                    current_version,
+                    latest_version,
+                    download_url: best_appimage.map(|a| a.browser_download_url.clone()),
+                    zsync_url: best_zsync.map(|a| a.browser_download_url.clone()),
+                })
+            }
+            UpdateSource::Zsync { url } => {
+                Ok(UpdateCheckResult {
+                    update_available: false,
+                    current_version,
+                    latest_version: "Unknown".to_string(),
+                    download_url: None,
+                    zsync_url: Some(url.clone()),
+                })
+            }
+            UpdateSource::Url { url } => {
+                Ok(UpdateCheckResult {
+                    update_available: false,
+                    current_version,
+                    latest_version: "Direct URL".to_string(),
+                    download_url: Some(url.clone()),
+                    zsync_url: None,
+                })
+            }
+            UpdateSource::None => {
+                Ok(UpdateCheckResult {
+                    update_available: false,
+                    current_version,
+                    latest_version: "None".to_string(),
+                    download_url: None,
+                    zsync_url: None,
+                })
+            }
+        }
+    }
+
+    pub fn find_best_appimage_asset<'a>(
+        assets: &'a [GithubReleaseAsset],
+        custom_pattern: Option<&str>,
+        slug: &str,
+    ) -> (Option<&'a GithubReleaseAsset>, Option<&'a GithubReleaseAsset>) {
+        let mut matched_appimage = None;
+        let mut matched_zsync = None;
+
+        // 1. Try matching with custom pattern if provided (case-insensitive)
+        if let Some(pat) = custom_pattern {
+            let regex_str = format!("(?i){}", pat.replace('*', ".*"));
+            if let Ok(re) = Regex::new(&regex_str) {
+                for asset in assets {
+                    if re.is_match(&asset.name) {
+                        if asset.name.ends_with(".zsync") {
+                            matched_zsync = Some(asset);
+                        } else if asset.name.ends_with(".AppImage") || asset.name.ends_with(".appimage") {
+                            matched_appimage = Some(asset);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Fallback: search all assets with scoring (x86_64, x64, non-arm, matching slug)
+        if matched_appimage.is_none() {
+            let mut candidates: Vec<(&GithubReleaseAsset, usize)> = Vec::new();
+            for asset in assets {
+                let name = asset.name.to_lowercase();
+                if name.ends_with(".zsync") && matched_zsync.is_none() {
+                    if name.contains("x86_64") || name.contains("x64") || name.contains(&slug.to_lowercase()) {
+                        matched_zsync = Some(asset);
+                    }
+                }
+                if name.ends_with(".appimage") {
+                    let mut score = 100usize;
+                    if name.contains(&slug.to_lowercase()) {
+                        score += 500;
+                    }
+                    if name.contains("x86_64") || name.contains("x86-64") || name.contains("x64") || name.contains("amd64") {
+                        score += 300;
+                    }
+                    if name.contains("arm") || name.contains("aarch64") {
+                        score = score.saturating_sub(400);
+                    }
+                    candidates.push((asset, score));
+                }
+            }
+            candidates.sort_by(|a, b| b.1.cmp(&a.1));
+            if let Some((best, _)) = candidates.first() {
+                matched_appimage = Some(*best);
+            }
+        }
+
+        (matched_appimage, matched_zsync)
+    }
+
+    pub fn normalize_version(v: &str) -> String {
+        let mut v = v.trim().to_string();
+        if v.is_empty() {
+            return String::new();
+        }
+
+        // 1. Check for nightly pattern like nightly-38e110fa4 or citron_nightly-260867bbb
+        if let Some(pos) = v.to_lowercase().find("nightly") {
+            let sub = &v[pos..];
+            let parts: Vec<&str> = sub.split(|c| c == '_' || c == '-').collect();
+            if parts.len() >= 2 {
+                return format!("{}-{}", parts[0].to_lowercase(), parts[1]);
+            }
+        }
+
+        // Clean known platform and packaging suffixes
+        let platform_tags = [
+            "-anylinux-x86_64",
+            "-linux-x86_64",
+            "-linux-aarch64",
+            "-linux-arm64",
+            "-anylinux",
+            "-x86_64",
+            "-x86-64",
+            "-x64",
+            "-amd64",
+            "-aarch64",
+            "-arm64",
+            "-use-nopgo",
+            ".AppImage",
+            ".appimage",
+            ".zsync",
+        ];
+        for tag in platform_tags {
+            if let Some(idx) = v.to_lowercase().find(tag) {
+                v.replace_range(idx..idx + tag.len(), "");
+            }
+        }
+
+        // 2. Match semver and build tags e.g. 0.1-11580 or 1.20.4 or 0.1-11894-gc66b2694d
+        let re = Regex::new(r"(?i)v?([0-9]+\.[0-9]+(\.[0-9]+)*(-[0-9a-zA-Z\._]+)?)").unwrap();
+        if let Some(caps) = re.captures(&v) {
+            if let Some(m) = caps.get(1) {
+                return m.as_str().trim_start_matches('v').trim_start_matches('V').to_string();
+            }
+        }
+
+        String::new()
+    }
+
+    pub fn extract_version_from_release(tag: &str, asset_name: &str) -> String {
+        let norm_asset = Self::normalize_version(asset_name);
+        let norm_tag = Self::normalize_version(tag);
+
+        if !norm_asset.is_empty() && norm_asset.chars().any(|c| c.is_ascii_digit()) {
+            if norm_tag == "nightly-linux" || norm_tag == "nightly-windows" || norm_tag.is_empty() {
+                return norm_asset;
+            }
+        }
+
+        if !norm_tag.is_empty() && norm_tag.chars().any(|c| c.is_ascii_digit()) {
+            return norm_tag;
+        }
+
+        if !norm_asset.is_empty() && norm_asset.chars().any(|c| c.is_ascii_digit()) {
+            return norm_asset;
+        }
+
+        tag.trim_start_matches('v').to_string()
+    }
+
+    pub async fn fetch_best_github_release(
+        owner: &str,
+        repo: &str,
+        preferred_tag: Option<&str>,
+        asset_pattern: Option<&str>,
+    ) -> Result<GithubRelease> {
+        let client = reqwest::Client::builder()
+            .user_agent("omarchy-appimage/0.1.0")
+            .build()?;
+
+        if let Some(tag) = preferred_tag {
+            if tag != "latest" && tag != "continuous" {
+                let url = format!("https://api.github.com/repos/{}/{}/releases/tags/{}", owner, repo, tag);
+                if let Ok(resp) = client.get(&url).header("Accept", "application/vnd.github.v3+json").send().await {
+                    if resp.status().is_success() {
+                        if let Ok(release) = resp.json::<GithubRelease>().await {
+                            return Ok(release);
+                        }
+                    }
+                }
+            }
+        }
+
+        let list_url = format!("https://api.github.com/repos/{}/{}/releases", owner, repo);
+        let resp = client
+            .get(&list_url)
+            .header("Accept", "application/vnd.github.v3+json")
+            .send()
+            .await
+            .with_context(|| format!("Failed to query GitHub API at {}", list_url))?;
+
+        if !resp.status().is_success() {
+            return Err(anyhow!("GitHub API returned status {}: {}", resp.status(), list_url));
+        }
+
+        let releases = resp.json::<Vec<GithubRelease>>().await
+            .with_context(|| "Failed to parse GitHub releases list JSON")?;
+
+        if releases.is_empty() {
+            return Err(anyhow!("No releases found for {}/{}", owner, repo));
+        }
+
+        for release in &releases {
+            let has_matching_asset = release.assets.iter().any(|asset| {
+                if let Some(pattern) = asset_pattern {
+                    let regex_str = format!("(?i){}", pattern.replace('*', ".*"));
+                    if let Ok(re) = Regex::new(&regex_str) {
+                        if re.is_match(&asset.name) {
+                            return true;
+                        }
+                    }
+                }
+                let name = asset.name.to_lowercase();
+                name.ends_with(".appimage") || name.ends_with(".zsync")
+            });
+
+            if has_matching_asset {
+                return Ok(release.clone());
+            }
+        }
+
+        Ok(releases[0].clone())
+    }
+
+    pub fn is_newer_version(current: &str, latest: &str) -> bool {
+        let cur_norm = Self::normalize_version(current);
+        let lat_norm = Self::normalize_version(latest);
+
+        if cur_norm.is_empty() || lat_norm.is_empty() {
+            return false;
+        }
+
+        if cur_norm.eq_ignore_ascii_case(&lat_norm) {
+            return false;
+        }
+
+        let cur_semver_str = Self::expand_to_semver(&cur_norm);
+        let lat_semver_str = Self::expand_to_semver(&lat_norm);
+
+        if let (Ok(cur_v), Ok(lat_v)) = (semver::Version::parse(&cur_semver_str), semver::Version::parse(&lat_semver_str)) {
+            return lat_v > cur_v;
+        }
+
+        let cur_parts = Self::version_segments(&cur_norm);
+        let lat_parts = Self::version_segments(&lat_norm);
+
+        for (c, l) in cur_parts.iter().zip(lat_parts.iter()) {
+            if c != l {
+                if let (Ok(c_num), Ok(l_num)) = (c.parse::<u64>(), l.parse::<u64>()) {
+                    return l_num > c_num;
+                }
+                return l > c;
+            }
+        }
+
+        lat_parts.len() > cur_parts.len()
+    }
+
+    fn expand_to_semver(v: &str) -> String {
+        let parts: Vec<&str> = v.splitn(2, '-').collect();
+        let dots: Vec<&str> = parts[0].split('.').collect();
+        if dots.len() == 2 {
+            let base = format!("{}.{}.0", dots[0], dots[1]);
+            if parts.len() == 2 {
+                format!("{}-{}", base, parts[1])
+            } else {
+                base
+            }
+        } else {
+            v.to_string()
+        }
+    }
+
+    fn version_segments(v: &str) -> Vec<String> {
+        v.split(|c: char| !c.is_alphanumeric())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .collect()
+    }
+
+    pub async fn perform_update<F>(
+        app: &mut AppEntry,
+        check: &UpdateCheckResult,
+        mut progress_cb: F,
+    ) -> Result<PathBuf>
+    where
+        F: FnMut(u64, u64, &str),
+    {
+        let app_dir = app.appimage_path.parent().unwrap_or(Path::new("."));
+        let new_filename = format!("{}-{}.AppImage", app.slug, check.latest_version);
+        let new_appimage_path = app_dir.join(&new_filename);
+
+        if let Some(ref zsync_url) = check.zsync_url {
+            let existing_file = if app.appimage_path.exists() {
+                Some(app.appimage_path.as_path())
+            } else {
+                None
+            };
+            ZsyncClient::delta_update(zsync_url, existing_file, &new_appimage_path, &mut progress_cb).await?;
+        } else if let Some(ref direct_url) = check.download_url {
+            let client = reqwest::Client::builder()
+                .user_agent("omarchy-appimage/0.1.0")
+                .build()?;
+            ZsyncClient::full_download(&client, direct_url, &new_appimage_path, 0, &mut progress_cb).await?;
+        } else {
+            return Err(anyhow!("No valid download URL available for update"));
+        }
+
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = fs::metadata(&new_appimage_path) {
+            let mut perm = meta.permissions();
+            perm.set_mode(0o755);
+            fs::set_permissions(&new_appimage_path, perm).ok();
+        }
+
+        if app.appimage_path.exists() && app.appimage_path != new_appimage_path {
+            let bak_path = app_dir.join(format!("{}.bak", app.appimage_path.file_name().unwrap().to_string_lossy()));
+            fs::rename(&app.appimage_path, &bak_path).ok();
+            app.backup_path = Some(bak_path);
+        }
+
+        let symlink_path = app_dir.join("current");
+        let _ = fs::remove_file(&symlink_path);
+        symlink(&new_filename, &symlink_path)
+            .with_context(|| format!("Failed to create symlink at {:?}", symlink_path))?;
+
+        app.version = check.latest_version.clone();
+        app.appimage_path = new_appimage_path.clone();
+        app.update_available = false;
+        app.updated_at = chrono::Utc::now();
+        if let Ok(meta) = fs::metadata(&new_appimage_path) {
+            app.size_bytes = meta.len();
+        }
+
+        progress_cb(100, 100, "Update successfully applied!");
+        Ok(new_appimage_path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_newer_version() {
+        assert!(UpdateEngine::is_newer_version("1.0.0", "1.1.0"));
+        assert!(UpdateEngine::is_newer_version("v1.2.3", "v1.2.4"));
+        assert!(UpdateEngine::is_newer_version("0.1.2", "0.1.5"));
+        assert!(!UpdateEngine::is_newer_version("1.2.0", "1.2.0"));
+        assert!(!UpdateEngine::is_newer_version("2.0.0", "1.9.9"));
+        assert!(!UpdateEngine::is_newer_version("PPSSPP-v1.20.4-anylinux-x86_64", "1.20.4"));
+        assert!(!UpdateEngine::is_newer_version("PPSSPP-v1.20.4-anylinux-x86_64", "v1.20.4"));
+        assert!(UpdateEngine::is_newer_version("0.1-11580", "0.1-11894"));
+    }
+
+    #[test]
+    fn test_normalize_version() {
+        assert_eq!(UpdateEngine::normalize_version("PPSSPP-v1.20.4-anylinux-x86_64"), "1.20.4");
+        assert_eq!(UpdateEngine::normalize_version("v1.20.4"), "1.20.4");
+        assert_eq!(UpdateEngine::normalize_version("citron_nightly-260867bbb-linux-x86_64"), "nightly-260867bbb");
+        assert_eq!(UpdateEngine::normalize_version("DuckStation-v0.1-11580-x64.AppImage"), "0.1-11580");
+    }
+}

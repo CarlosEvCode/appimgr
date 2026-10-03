@@ -1,0 +1,738 @@
+use crate::models::UpdateSource;
+use crate::tui::app::{ActiveModal, AppState};
+use ratatui::{
+    layout::{Alignment, Constraint, Direction, Layout, Rect},
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
+    widgets::{
+        Block, BorderType, Borders, Clear, Gauge, List, ListItem, Paragraph, Wrap,
+    },
+    Frame,
+};
+
+pub fn draw(f: &mut Frame, state: &AppState) {
+    let size = f.area();
+
+    // Outer layout: Header (3), Main Body (Min), Footer (1)
+    let chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Length(3),
+            Constraint::Min(10),
+            Constraint::Length(3),
+            Constraint::Length(1),
+        ])
+        .split(size);
+
+    draw_header(f, chunks[0], state);
+    draw_main_content(f, chunks[1], state);
+    draw_activity_log(f, chunks[2], state);
+    draw_footer(f, chunks[3], state);
+
+    // Render modal overlays if any
+    match &state.active_modal {
+        ActiveModal::Help => draw_help_modal(f, size),
+        ActiveModal::Install {
+            discovered_files,
+            selected_file_index,
+            search_or_manual_path,
+            is_manual_mode,
+            preview_loading,
+            preview_error,
+            preview_data,
+            ..
+        } => {
+            draw_install_modal(
+                f,
+                size,
+                discovered_files,
+                *selected_file_index,
+                search_or_manual_path,
+                *is_manual_mode,
+                *preview_loading,
+                preview_error.as_deref(),
+                preview_data.as_ref(),
+            );
+        }
+        ActiveModal::UpdateProgress { title, progress_pct, status_msg, downloaded_bytes, total_bytes, is_done, error } => {
+            draw_update_modal(f, size, title, *progress_pct, status_msg, *downloaded_bytes, *total_bytes, *is_done, error.as_deref());
+        }
+        ActiveModal::Config { app_slug, wayland_enabled, sandboxed_enabled, extra_args, selected_field } => {
+            draw_config_modal(f, size, app_slug, *wayland_enabled, *sandboxed_enabled, extra_args, *selected_field);
+        }
+        ActiveModal::ConfirmDelete { app_slug: _, app_name } => {
+            draw_confirm_delete_modal(f, size, app_name);
+        }
+        ActiveModal::None => {}
+    }
+}
+
+fn draw_header(f: &mut Frame, area: Rect, state: &AppState) {
+    let title_spans = vec![
+        Span::styled(" Omarchy AppImage Manager ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+        Span::styled("v0.1.0", Style::default().fg(Color::DarkGray)),
+    ];
+
+    let filter_text = if state.is_filtering {
+        format!(" [Search: {}_] ", state.filter_query)
+    } else if !state.filter_query.is_empty() {
+        format!(" [Filter: {}] ", state.filter_query)
+    } else {
+        "".to_string()
+    };
+
+    let right_spans = vec![
+        Span::styled(filter_text, Style::default().fg(Color::Yellow)),
+        Span::styled(" [?] Help ", Style::default().fg(Color::Magenta)),
+        Span::styled(" [q] Quit ", Style::default().fg(Color::Red)),
+    ];
+
+    let header_block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::Rgb(60, 110, 180)));
+
+    let line = Line::from(title_spans);
+    let right_line = Line::from(right_spans);
+
+    f.render_widget(header_block, area);
+
+    let inner = area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 });
+    f.render_widget(Paragraph::new(line).alignment(Alignment::Left), inner);
+    f.render_widget(Paragraph::new(right_line).alignment(Alignment::Right), inner);
+}
+
+fn draw_main_content(f: &mut Frame, area: Rect, state: &AppState) {
+    let main_chunks = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([Constraint::Percentage(42), Constraint::Percentage(58)])
+        .split(area);
+
+    draw_app_list(f, main_chunks[0], state);
+    draw_app_details(f, main_chunks[1], state);
+}
+
+fn draw_app_list(f: &mut Frame, area: Rect, state: &AppState) {
+    let apps = state.filtered_apps();
+    let title = format!(" Installed AppImages ({}) ", apps.len());
+
+    let items: Vec<ListItem> = apps
+        .iter()
+        .enumerate()
+        .map(|(i, app)| {
+            let is_selected = i == state.selected_index;
+            let bullet = if app.update_available {
+                Span::styled(" ↑ ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
+            } else {
+                Span::styled(" ● ", Style::default().fg(Color::Green))
+            };
+
+            let name_span = Span::styled(
+                format!("{:<16}", app.name),
+                if is_selected {
+                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(Color::White)
+                },
+            );
+
+            let ver_span = Span::styled(
+                format!("v{:<8}", app.version),
+                Style::default().fg(Color::DarkGray),
+            );
+
+            let status_badge = if app.update_available {
+                if let Some(ref lat) = app.latest_version {
+                    Span::styled(format!(" → v{}", lat), Style::default().fg(Color::Yellow))
+                } else {
+                    Span::styled(" [Update]", Style::default().fg(Color::Yellow))
+                }
+            } else {
+                Span::styled(" [Up to date]", Style::default().fg(Color::Rgb(90, 140, 90)))
+            };
+
+            let line = Line::from(vec![bullet, name_span, ver_span, status_badge]);
+            let mut list_item = ListItem::new(line);
+
+            if is_selected {
+                list_item = list_item.style(
+                    Style::default()
+                        .bg(Color::Rgb(30, 40, 60))
+                        .add_modifier(Modifier::BOLD),
+                );
+            }
+
+            list_item
+        })
+        .collect();
+
+    let block = Block::default()
+        .title(title)
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::Rgb(60, 110, 180)));
+
+    let list = List::new(items).block(block);
+    f.render_widget(list, area);
+}
+
+fn draw_app_details(f: &mut Frame, area: Rect, state: &AppState) {
+    let selected = state.selected_app();
+
+    let (title, content) = if let Some(app) = selected {
+        let size_mb = app.size_bytes as f64 / 1_048_576.0;
+        let update_src_str = match &app.update_source {
+            UpdateSource::GithubZsync { owner, repo, .. } => format!("GitHub zsync ({}/{})", owner, repo),
+            UpdateSource::GithubRelease { owner, repo, .. } => format!("GitHub Release ({}/{})", owner, repo),
+            UpdateSource::Zsync { url } => format!("Direct zsync ({})", url),
+            UpdateSource::Url { url } => format!("Direct URL ({})", url),
+            UpdateSource::None => "None (Manual / Static)".to_string(),
+        };
+
+        let (status_style, status_text) = if app.update_available {
+            let lat = app.latest_version.as_deref().unwrap_or("Newer");
+            (
+                Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                format!("⚠ UPDATE AVAILABLE: v{} → v{} (Press [u] to Update)", app.version, lat),
+            )
+        } else {
+            (
+                Style::default().fg(Color::Green),
+                format!("✔ Up to date (v{} is the latest version)", app.version),
+            )
+        };
+
+        let lines = vec![
+            Line::from(vec![
+                Span::styled("Name:           ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                Span::styled(&app.name, Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+            ]),
+            Line::from(vec![
+                Span::styled("Version:        ", Style::default().fg(Color::Cyan)),
+                Span::styled(&app.version, Style::default().fg(Color::White)),
+            ]),
+            Line::from(vec![
+                Span::styled("Status:         ", Style::default().fg(Color::Cyan)),
+                Span::styled(status_text, status_style),
+            ]),
+            Line::from(vec![
+                Span::styled("Size:           ", Style::default().fg(Color::Cyan)),
+                Span::styled(format!("{:.1} MB", size_mb), Style::default().fg(Color::White)),
+            ]),
+            Line::from(vec![
+                Span::styled("Update Source:  ", Style::default().fg(Color::Cyan)),
+                Span::styled(update_src_str, Style::default().fg(Color::Yellow)),
+            ]),
+            Line::from(vec![
+                Span::styled("AppImage Path:  ", Style::default().fg(Color::Cyan)),
+                Span::styled(app.appimage_path.to_string_lossy(), Style::default().fg(Color::DarkGray)),
+            ]),
+            Line::from(vec![
+                Span::styled("Launcher (bin): ", Style::default().fg(Color::Cyan)),
+                Span::styled(app.wrapper_path.to_string_lossy(), Style::default().fg(Color::DarkGray)),
+            ]),
+            Line::from(vec![
+                Span::styled("Desktop Entry:  ", Style::default().fg(Color::Cyan)),
+                Span::styled(app.desktop_path.to_string_lossy(), Style::default().fg(Color::DarkGray)),
+            ]),
+            Line::from(vec![
+                Span::styled("Categories:     ", Style::default().fg(Color::Cyan)),
+                Span::styled(app.categories.join(", "), Style::default().fg(Color::White)),
+            ]),
+            Line::from(vec![
+                Span::styled("Launch Flags:   ", Style::default().fg(Color::Cyan)),
+                Span::styled(
+                    if app.exec_args.is_empty() { "None".to_string() } else { app.exec_args.join(" ") },
+                    Style::default().fg(Color::Magenta),
+                ),
+            ]),
+            Line::from(vec![
+                Span::styled("Sandboxed:      ", Style::default().fg(Color::Cyan)),
+                Span::styled(
+                    if app.sandboxed { "Enabled (bwrap)" } else { "Disabled" },
+                    if app.sandboxed { Style::default().fg(Color::Green) } else { Style::default().fg(Color::DarkGray) },
+                ),
+            ]),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled("─ Quick Actions ─────────────────────────", Style::default().fg(Color::Rgb(80, 80, 100))),
+            ]),
+            Line::from(vec![
+                Span::styled(" [Enter] ", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+                Span::raw("Run Application       "),
+                Span::styled(" [u] ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+                Span::raw("Check/Update App"),
+            ]),
+            Line::from(vec![
+                Span::styled(" [c]     ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                Span::raw("Config & Sandbox      "),
+                Span::styled(" [d] ", Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD)),
+                Span::raw("Rollback (.bak)"),
+            ]),
+            Line::from(vec![
+                Span::styled(" [x]     ", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)),
+                Span::raw("Uninstall & Clean     "),
+                Span::styled(" [r] ", Style::default().fg(Color::Blue).add_modifier(Modifier::BOLD)),
+                Span::raw("Refresh State"),
+            ]),
+        ];
+
+        (format!(" App Details: {} ", app.name), lines)
+    } else {
+        (
+            " App Details ".to_string(),
+            vec![
+                Line::from("No AppImage selected or installed."),
+                Line::from("Press [a] to integrate a new AppImage!"),
+            ],
+        )
+    };
+
+    let block = Block::default()
+        .title(title)
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::Rgb(60, 110, 180)));
+
+    let paragraph = Paragraph::new(content).block(block).wrap(Wrap { trim: true });
+    f.render_widget(paragraph, area);
+}
+
+fn draw_activity_log(f: &mut Frame, area: Rect, state: &AppState) {
+    let block = Block::default()
+        .title(" Activity Log ")
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::Rgb(60, 110, 180)));
+
+    let log_lines: Vec<Line> = state
+        .logs
+        .iter()
+        .rev()
+        .take(2)
+        .map(|(msg, _)| Line::from(vec![Span::styled("» ", Style::default().fg(Color::Cyan)), Span::raw(msg)]))
+        .collect();
+
+    let p = Paragraph::new(log_lines).block(block);
+    f.render_widget(p, area);
+}
+
+fn draw_footer(f: &mut Frame, area: Rect, _state: &AppState) {
+    let text = Line::from(vec![
+        Span::styled(" [j/k] ", Style::default().fg(Color::Cyan)),
+        Span::raw("Navigate  • "),
+        Span::styled(" [a] ", Style::default().fg(Color::Green)),
+        Span::raw("Add New  • "),
+        Span::styled(" [U] ", Style::default().fg(Color::Yellow)),
+        Span::raw("Update All  • "),
+        Span::styled(" [/] ", Style::default().fg(Color::Magenta)),
+        Span::raw("Filter  • "),
+        Span::styled(" [q] ", Style::default().fg(Color::Red)),
+        Span::raw("Quit"),
+    ]);
+
+    let p = Paragraph::new(text).alignment(Alignment::Center);
+    f.render_widget(p, area);
+}
+
+fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
+    let popup_layout = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Percentage((100 - percent_y) / 2),
+            Constraint::Percentage(percent_y),
+            Constraint::Percentage((100 - percent_y) / 2),
+        ])
+        .split(r);
+
+    Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Percentage((100 - percent_x) / 2),
+            Constraint::Percentage(percent_x),
+            Constraint::Percentage((100 - percent_x) / 2),
+        ])
+        .split(popup_layout[1])[1]
+}
+
+fn draw_help_modal(f: &mut Frame, area: Rect) {
+    let modal_area = centered_rect(65, 60, area);
+    f.render_widget(Clear, modal_area);
+
+    let block = Block::default()
+        .title(" Keybindings & Shortcuts ")
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::Cyan));
+
+    let content = vec![
+        Line::from(vec![Span::styled("Navigation & Selection:", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))]),
+        Line::from("  j / ↓       Move selection down"),
+        Line::from("  k / ↑       Move selection up"),
+        Line::from("  /           Fuzzy search filter"),
+        Line::from("  Enter       Launch selected AppImage"),
+        Line::from(""),
+        Line::from(vec![Span::styled("Management & Operations:", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))]),
+        Line::from("  a           Add / Integrate new AppImage (auto-scanner)"),
+        Line::from("  u           Check & update selected application"),
+        Line::from("  U           Check & update all outdated applications"),
+        Line::from("  c           Configure launch arguments, Wayland & sandbox"),
+        Line::from("  d           Rollback to previous version (.bak)"),
+        Line::from("  x           Uninstall and clean desktop/binary links"),
+        Line::from("  r           Reload registry database"),
+        Line::from("  Esc / q     Close dialog or quit"),
+    ];
+
+    let p = Paragraph::new(content).block(block).wrap(Wrap { trim: true });
+    f.render_widget(p, modal_area);
+}
+
+fn draw_install_modal(
+    f: &mut Frame,
+    area: Rect,
+    discovered_files: &[crate::engine::scanner::DiscoveredAppImage],
+    selected_file_index: usize,
+    search_or_manual_path: &str,
+    is_manual_mode: bool,
+    preview_loading: bool,
+    preview_error: Option<&str>,
+    preview_data: Option<&crate::models::AppImageMetadata>,
+) {
+    let modal_area = centered_rect(75, 75, area);
+    f.render_widget(Clear, modal_area);
+
+    let block = Block::default()
+        .title(" Add / Integrate AppImage ")
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::Green));
+
+    if let Some(meta) = preview_data {
+        // Confirmation / Inspection Preview Screen
+        let mut lines = vec![
+            Line::from(vec![
+                Span::styled("✔ AppImage Inspected & Ready for Integration:", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+            ]),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled("  • Application Name: ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
+                Span::styled(&meta.name, Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+            ]),
+            Line::from(vec![
+                Span::styled("  • Version:          ", Style::default().fg(Color::Cyan)),
+                Span::styled(meta.version.as_deref().unwrap_or("1.0.0"), Style::default().fg(Color::Green)),
+            ]),
+            Line::from(vec![
+                Span::styled("  • Slug Identifier:  ", Style::default().fg(Color::Cyan)),
+                Span::styled(&meta.slug, Style::default().fg(Color::Yellow)),
+            ]),
+            Line::from(vec![
+                Span::styled("  • Categories:       ", Style::default().fg(Color::Cyan)),
+                Span::styled(meta.categories.join(", "), Style::default().fg(Color::White)),
+            ]),
+            Line::from(vec![
+                Span::styled("  • Update Stream:    ", Style::default().fg(Color::Cyan)),
+                Span::styled(format!("{:?}", meta.update_source), Style::default().fg(Color::Yellow)),
+            ]),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled("Integration actions:", Style::default().fg(Color::Rgb(150, 150, 180))),
+            ]),
+            Line::from(format!("  1. Move AppImage into ~/Applications/{}/ (no leftover duplicates)", meta.slug)),
+            Line::from(format!("  2. Generate executable wrapper in ~/.local/bin/{}", meta.slug)),
+            Line::from(format!("  3. Install high-res icon and register desktop entry for {}", meta.name)),
+            Line::from("  4. If previous version existed, archive it safely as .bak for rollback"),
+            Line::from(""),
+            Line::from(vec![
+                Span::styled(" [Enter] ", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+                Span::raw("Confirm & Integrate into System    "),
+                Span::styled(" [Esc / Backspace] ", Style::default().fg(Color::Red)),
+                Span::raw("Back to list"),
+            ]),
+        ];
+
+        if let Some(err) = preview_error {
+            lines.insert(2, Line::from(vec![
+                Span::styled(format!("❌ Error: {}", err), Style::default().fg(Color::Red)),
+            ]));
+        }
+
+        let p = Paragraph::new(lines).block(block).wrap(Wrap { trim: true });
+        f.render_widget(p, modal_area);
+        return;
+    }
+
+    // Main Selection Screen: Discovered List + Manual Input
+    let inner_chunks = Layout::default()
+        .direction(Direction::Vertical)
+        .margin(1)
+        .constraints([
+            Constraint::Length(2), // Subtitle
+            Constraint::Min(6),    // Discovered files list
+            Constraint::Length(3), // Search / Manual path input
+            Constraint::Length(1), // Footer shortcuts
+        ])
+        .split(modal_area);
+
+    f.render_widget(block, modal_area);
+
+    // Subtitle
+    let subtitle = Line::from(vec![
+        Span::styled(
+            format!("Auto-detected {} AppImage(s) on your system:", discovered_files.len()),
+            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        ),
+    ]);
+    f.render_widget(Paragraph::new(subtitle), inner_chunks[0]);
+
+    // List of Discovered AppImages
+    let items: Vec<ListItem> = if discovered_files.is_empty() {
+        vec![ListItem::new(Line::from(vec![
+            Span::styled("  No AppImages found in ~/Downloads, ~/Applications, ~/Desktop, /tmp.", Style::default().fg(Color::DarkGray)),
+        ]))]
+    } else {
+        discovered_files
+            .iter()
+            .enumerate()
+            .map(|(idx, item)| {
+                let is_selected = !is_manual_mode && idx == selected_file_index;
+                let size_mb = item.size_bytes as f64 / 1_048_576.0;
+
+                let icon = if item.is_upgrade {
+                    Span::styled("  ▲ ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
+                } else if item.is_installed {
+                    Span::styled("  ● ", Style::default().fg(Color::Green))
+                } else {
+                    Span::styled("  ✦ ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))
+                };
+
+                let name_span = Span::styled(
+                    format!("{:<28}", item.filename),
+                    if is_selected {
+                        Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(Color::White)
+                    },
+                );
+
+                let size_span = Span::styled(
+                    format!("{:>7.1} MB ", size_mb),
+                    Style::default().fg(Color::DarkGray),
+                );
+
+                let status_style = if item.is_upgrade {
+                    Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)
+                } else if item.is_installed {
+                    Style::default().fg(Color::Rgb(80, 140, 80))
+                } else if item.status_label.contains("Latest") {
+                    Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(Color::Cyan)
+                };
+
+                let status_badge = Span::styled(
+                    format!("{} ", item.status_label),
+                    status_style,
+                );
+
+                let line = Line::from(vec![icon, name_span, size_span, status_badge]);
+                let mut li = ListItem::new(line);
+                if is_selected {
+                    li = li.style(
+                        Style::default()
+                            .bg(Color::Rgb(30, 45, 70))
+                            .add_modifier(Modifier::BOLD),
+                    );
+                }
+                li
+            })
+            .collect()
+    };
+
+    let list_block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(if !is_manual_mode {
+            Style::default().fg(Color::Cyan)
+        } else {
+            Style::default().fg(Color::DarkGray)
+        });
+
+    let list_widget = List::new(items).block(list_block);
+    f.render_widget(list_widget, inner_chunks[1]);
+
+    // Manual path / search bar
+    let input_title = if is_manual_mode {
+        " Manual Path / Search Input (Editing) "
+    } else {
+        " Manual Path / Search (Press [m] or [Tab] to type) "
+    };
+
+    let input_block = Block::default()
+        .title(input_title)
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(if is_manual_mode {
+            Style::default().fg(Color::Yellow)
+        } else {
+            Style::default().fg(Color::DarkGray)
+        });
+
+    let cursor = if is_manual_mode { "_" } else { "" };
+    let input_text = Line::from(vec![
+        Span::styled(format!(" > {}{}", search_or_manual_path, cursor), Style::default().fg(Color::Yellow)),
+    ]);
+    f.render_widget(Paragraph::new(input_text).block(input_block), inner_chunks[2]);
+
+    // Footer actions
+    let footer = if preview_loading {
+        Line::from(vec![Span::styled("⏳ Inspecting ELF and extracting metadata...", Style::default().fg(Color::Yellow))])
+    } else if let Some(err) = preview_error {
+        Line::from(vec![Span::styled(format!("❌ Error: {}", err), Style::default().fg(Color::Red))])
+    } else if is_manual_mode {
+        Line::from(vec![
+            Span::styled("[Enter] Confirm Path  •  [Tab / Esc] Back to List", Style::default().fg(Color::DarkGray)),
+        ])
+    } else {
+        Line::from(vec![
+            Span::styled("[j/k / ↑/↓] Select  •  [Enter] Inspect & Add  •  [m] Type Path  •  [Esc] Cancel", Style::default().fg(Color::DarkGray)),
+        ])
+    };
+    f.render_widget(Paragraph::new(footer).alignment(Alignment::Center), inner_chunks[3]);
+}
+
+fn draw_update_modal(
+    f: &mut Frame,
+    area: Rect,
+    title: &str,
+    progress_pct: u16,
+    status_msg: &str,
+    downloaded_bytes: u64,
+    total_bytes: u64,
+    is_done: bool,
+    error: Option<&str>,
+) {
+    let modal_area = centered_rect(60, 40, area);
+    f.render_widget(Clear, modal_area);
+
+    let block = Block::default()
+        .title(format!(" {} ", title))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::Yellow));
+
+    let layout = Layout::default()
+        .direction(Direction::Vertical)
+        .margin(2)
+        .constraints([
+            Constraint::Length(2),
+            Constraint::Length(3),
+            Constraint::Length(2),
+            Constraint::Length(1),
+        ])
+        .split(modal_area);
+
+    f.render_widget(block, modal_area);
+
+    let status_line = if let Some(err) = error {
+        Line::from(vec![Span::styled(format!("Error: {}", err), Style::default().fg(Color::Red))])
+    } else {
+        Line::from(vec![Span::styled(status_msg, Style::default().fg(Color::White))])
+    };
+    f.render_widget(Paragraph::new(status_line), layout[0]);
+
+    let gauge = Gauge::default()
+        .block(Block::default().borders(Borders::ALL).border_type(BorderType::Rounded))
+        .gauge_style(Style::default().fg(Color::Green).bg(Color::DarkGray))
+        .percent(progress_pct.min(100));
+    f.render_widget(gauge, layout[1]);
+
+    let stats_str = format!(
+        "{:.1} MB / {:.1} MB ({})",
+        downloaded_bytes as f64 / 1_048_576.0,
+        total_bytes as f64 / 1_048_576.0,
+        if is_done { "Finished" } else { "In Progress" }
+    );
+    f.render_widget(Paragraph::new(stats_str).alignment(Alignment::Center), layout[2]);
+
+    let footer = if is_done || error.is_some() {
+        Line::from(vec![Span::styled("Press [Enter] or [Esc] to Close", Style::default().fg(Color::Cyan))])
+    } else {
+        Line::from(vec![Span::styled("Downloading update chunks...", Style::default().fg(Color::DarkGray))])
+    };
+    f.render_widget(Paragraph::new(footer).alignment(Alignment::Center), layout[3]);
+}
+
+fn draw_config_modal(
+    f: &mut Frame,
+    area: Rect,
+    app_slug: &str,
+    wayland_enabled: bool,
+    sandboxed_enabled: bool,
+    extra_args: &str,
+    selected_field: usize,
+) {
+    let modal_area = centered_rect(65, 55, area);
+    f.render_widget(Clear, modal_area);
+
+    let block = Block::default()
+        .title(format!(" Configure: {} ", app_slug))
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::Cyan));
+
+    let f0_style = if selected_field == 0 { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default().fg(Color::White) };
+    let f1_style = if selected_field == 1 { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default().fg(Color::White) };
+    let f2_style = if selected_field == 2 { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default().fg(Color::White) };
+
+    let lines = vec![
+        Line::from("Customize runtime arguments and security sandboxing:"),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled(format!(" [ {} ]  Wayland Native Flags (--ozone-platform-hint=auto)", if wayland_enabled { "X" } else { " " }), f0_style),
+        ]),
+        Line::from(vec![
+            Span::styled(format!(" [ {} ]  Bubblewrap Sandbox Isolation (bwrap)", if sandboxed_enabled { "X" } else { " " }), f1_style),
+        ]),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled(" Extra Launch Arguments:", f2_style),
+        ]),
+        Line::from(vec![
+            Span::styled(format!(" > {}_", extra_args), Style::default().fg(Color::Cyan)),
+        ]),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled("[Tab] Switch Field  •  [Space] Toggle  •  [Enter] Save  •  [Esc] Cancel", Style::default().fg(Color::DarkGray)),
+        ]),
+    ];
+
+    let p = Paragraph::new(lines).block(block).wrap(Wrap { trim: true });
+    f.render_widget(p, modal_area);
+}
+
+fn draw_confirm_delete_modal(f: &mut Frame, area: Rect, app_name: &str) {
+    let modal_area = centered_rect(50, 30, area);
+    f.render_widget(Clear, modal_area);
+
+    let block = Block::default()
+        .title(" Confirm Uninstallation ")
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(Color::Red));
+
+    let lines = vec![
+        Line::from(format!("Are you sure you want to uninstall '{}'?", app_name)),
+        Line::from("This will remove the AppImage, binary wrapper, icon, and desktop entry."),
+        Line::from(""),
+        Line::from(vec![
+            Span::styled(" [y / Enter] ", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)),
+            Span::raw("Confirm Uninstall    "),
+            Span::styled(" [n / Esc] ", Style::default().fg(Color::Green)),
+            Span::raw("Cancel"),
+        ]),
+    ];
+
+    let p = Paragraph::new(lines).block(block).alignment(Alignment::Center).wrap(Wrap { trim: true });
+    f.render_widget(p, modal_area);
+}

@@ -1,0 +1,243 @@
+mod cli;
+mod config;
+mod models;
+mod engine;
+mod tui;
+
+use anyhow::{anyhow, Result};
+use clap::Parser;
+use cli::{Cli, Commands};
+use config::AppPaths;
+use engine::installer::{InstallOptions, Installer};
+use engine::registry::RegistryStorage;
+use engine::updater::UpdateEngine;
+use std::process;
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let paths = AppPaths::new()?;
+    let cli = Cli::parse();
+
+    match cli.command {
+        None => {
+            // Launch interactive TUI
+            tui::run_tui(paths).await?;
+        }
+        Some(Commands::Install(args)) => {
+            let exec_args = args
+                .exec_args
+                .map(|s| s.split_whitespace().map(|x| x.to_string()).collect())
+                .unwrap_or_default();
+
+            let options = InstallOptions {
+                custom_name: args.name,
+                custom_slug: args.slug,
+                github_repo: args.github_repo,
+                exec_args,
+                env_vars: Vec::new(),
+                sandboxed: args.sandbox,
+            };
+
+            if !args.silent {
+                println!("Integrating AppImage: {:?}", args.file);
+            }
+
+            match Installer::install(&args.file, options, &paths) {
+                Ok(entry) => {
+                    if !args.silent {
+                        println!("✔ Successfully installed '{}' (v{})", entry.name, entry.version);
+                        println!("  Launcher: {:?}", entry.wrapper_path);
+                        println!("  Desktop:  {:?}", entry.desktop_path);
+                    }
+                }
+                Err(e) => {
+                    eprintln!("❌ Installation failed: {}", e);
+                    process::exit(1);
+                }
+            }
+        }
+        Some(Commands::List(args)) => {
+            let registry = RegistryStorage::load(&paths.settings.registry_path)?;
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&registry.apps)?);
+            } else if registry.apps.is_empty() {
+                println!("No AppImages currently managed by omarchy-appimage.");
+            } else {
+                println!("{:<20} {:<12} {:<15} {:<10}", "NAME", "VERSION", "STATUS", "SLUG");
+                println!("{:-<65}", "");
+                for app in &registry.apps {
+                    let status = if app.update_available { "Update avail" } else { "Up to date" };
+                    println!("{:<20} {:<12} {:<15} {:<10}", app.name, app.version, status, app.slug);
+                }
+            }
+        }
+        Some(Commands::Scan(args)) => {
+            let registry = RegistryStorage::load(&paths.settings.registry_path)?;
+            let discovered = engine::scanner::AppImageScanner::scan_common_locations(&registry);
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&discovered)?);
+            } else if discovered.is_empty() {
+                println!("No AppImages found in ~/Downloads, ~/Applications, ~/Desktop, /tmp.");
+            } else {
+                println!("Found {} AppImage(s) on your system:", discovered.len());
+                println!("{:-<95}", "");
+                for item in &discovered {
+                    let size_mb = item.size_bytes as f64 / 1_048_576.0;
+                    println!("{:<36} {:>8.1} MB  {:<35} {}", item.status_label, size_mb, item.filename, item.path.to_string_lossy());
+                }
+            }
+        }
+        Some(Commands::Info(args)) => {
+            let registry = RegistryStorage::load(&paths.settings.registry_path)?;
+            let app = registry
+                .find_by_slug(&args.slug)
+                .ok_or_else(|| anyhow!("AppImage '{}' not found in registry", args.slug))?;
+
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(app)?);
+            } else {
+                println!("AppImage Details: {}", app.name);
+                println!("  Slug:           {}", app.slug);
+                println!("  Version:        {}", app.version);
+                println!("  AppImage Path:  {:?}", app.appimage_path);
+                println!("  Launcher:       {:?}", app.wrapper_path);
+                println!("  Desktop Entry:  {:?}", app.desktop_path);
+                println!("  Icon:           {:?}", app.icon_path);
+                println!("  Categories:     {}", app.categories.join(", "));
+                println!("  Launch Flags:   {}", app.exec_args.join(" "));
+                println!("  Sandboxed:      {}", app.sandboxed);
+                println!("  Update Source:  {:?}", app.update_source);
+            }
+        }
+        Some(Commands::Inspect(args)) => {
+            let meta = Installer::inspect_only(&args.file)?;
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&meta)?);
+            } else {
+                println!("AppImage Inspection: {:?}", args.file);
+                println!("  Name:          {}", meta.name);
+                println!("  Type:          {:?}", meta.appimage_type);
+                println!("  Categories:    {}", meta.categories.join(", "));
+                println!("  Update Source: {:?}", meta.update_source);
+                if let Some(ref raw) = meta.raw_upd_info {
+                    println!("  Raw .upd_info: {}", raw);
+                }
+            }
+        }
+        Some(Commands::Check(args)) => {
+            let mut registry = RegistryStorage::load(&paths.settings.registry_path)?;
+            let mut results = Vec::new();
+
+            let apps_to_check: Vec<usize> = if let Some(ref slug) = args.slug {
+                registry.apps.iter().position(|a| &a.slug == slug).into_iter().collect()
+            } else {
+                (0..registry.apps.len()).collect()
+            };
+
+            for idx in apps_to_check {
+                let app = &mut registry.apps[idx];
+                match UpdateEngine::check_update(app).await {
+                    Ok(res) => {
+                        app.update_available = res.update_available;
+                        app.latest_version = Some(res.latest_version.clone());
+                        if !args.json {
+                            if res.update_available {
+                                println!("↑ {} : update available (v{} -> v{})", app.name, app.version, res.latest_version);
+                            } else {
+                                println!("● {} : up to date (v{})", app.name, app.version);
+                            }
+                        }
+                        results.push(res);
+                    }
+                    Err(e) => {
+                        if !args.json {
+                            eprintln!("! {} : check failed ({})", app.name, e);
+                        }
+                    }
+                }
+            }
+
+            RegistryStorage::save(&paths.settings.registry_path, &registry)?;
+
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&results)?);
+            }
+        }
+        Some(Commands::Update(args)) => {
+            let mut registry = RegistryStorage::load(&paths.settings.registry_path)?;
+
+            let slugs: Vec<String> = if let Some(slug) = args.slug {
+                vec![slug]
+            } else if args.all {
+                registry.apps.iter().map(|a| a.slug.clone()).collect()
+            } else {
+                eprintln!("Please specify an application slug or --all to update everything.");
+                process::exit(1);
+            };
+
+            for slug in slugs {
+                if let Some(pos) = registry.apps.iter().position(|a| a.slug == slug) {
+                    let mut app = registry.apps[pos].clone();
+                    println!("Checking update for {}...", app.name);
+                    match UpdateEngine::check_update(&app).await {
+                        Ok(check) => {
+                            if check.update_available {
+                                println!("Applying update for {} (v{} -> v{})...", app.name, app.version, check.latest_version);
+                                match UpdateEngine::perform_update(&mut app, &check, |down, total, msg| {
+                                    if total > 0 {
+                                        print!("\r[{:>3}%] {}", (down * 100 / total), msg);
+                                    } else {
+                                        print!("\r{}", msg);
+                                    }
+                                    use std::io::Write;
+                                    std::io::stdout().flush().ok();
+                                }).await {
+                                    Ok(_) => {
+                                        println!("\n✔ Successfully updated {} to v{}", app.name, app.version);
+                                        registry.apps[pos] = app;
+                                    }
+                                    Err(e) => {
+                                        eprintln!("\n❌ Update failed for {}: {}", app.name, e);
+                                    }
+                                }
+                            } else {
+                                println!("● {} is already up to date.", app.name);
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("❌ Failed checking update for {}: {}", app.name, e);
+                        }
+                    }
+                } else {
+                    eprintln!("AppImage '{}' not found in registry", slug);
+                }
+            }
+
+            RegistryStorage::save(&paths.settings.registry_path, &registry)?;
+        }
+        Some(Commands::Remove(args)) => {
+            match Installer::uninstall(&args.slug, &paths) {
+                Ok(entry) => {
+                    println!("✔ Successfully uninstalled and removed '{}'", entry.name);
+                }
+                Err(e) => {
+                    eprintln!("❌ Uninstallation failed: {}", e);
+                    process::exit(1);
+                }
+            }
+        }
+        Some(Commands::Rollback(args)) => {
+            match Installer::rollback(&args.slug, &paths) {
+                Ok(entry) => {
+                    println!("✔ Successfully rolled back '{}' to v{}", entry.name, entry.version);
+                }
+                Err(e) => {
+                    eprintln!("❌ Rollback failed: {}", e);
+                    process::exit(1);
+                }
+            }
+        }
+    }
+
+    Ok(())
+}

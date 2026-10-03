@@ -1,0 +1,515 @@
+pub mod app;
+pub mod events;
+pub mod ui;
+
+use crate::config::AppPaths;
+use crate::engine::desktop::DesktopIntegrator;
+use crate::engine::installer::{InstallOptions, Installer};
+use crate::engine::registry::RegistryStorage;
+use crate::engine::updater::UpdateEngine;
+use crate::engine::wrapper::WrapperGenerator;
+use app::{ActiveModal, AppState};
+use crossterm::{
+    event::{KeyCode, KeyModifiers},
+    execute,
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use events::{AppEvent, EventHandler};
+use ratatui::{backend::CrosstermBackend, Terminal};
+use std::io;
+use std::path::PathBuf;
+use std::process::Command;
+use std::time::Duration;
+use tokio::sync::mpsc;
+
+pub async fn run_tui(paths: AppPaths) -> anyhow::Result<()> {
+    enable_raw_mode()?;
+    let mut stdout = io::stdout();
+    execute!(stdout, EnterAlternateScreen)?;
+    let backend = CrosstermBackend::new(stdout);
+    let mut terminal = Terminal::new(backend)?;
+
+    let mut state = AppState::new(paths)?;
+    let mut events = EventHandler::new(Duration::from_millis(50));
+    let event_tx = events.sender();
+
+    // Run background update check on startup
+    trigger_background_update_check(&state, event_tx.clone());
+
+    while !state.should_quit {
+        terminal.draw(|f| ui::draw(f, &state))?;
+
+        if let Some(event) = events.rx.recv().await {
+            match event {
+                AppEvent::Input(key) => {
+                    handle_key_event(&mut state, key.code, key.modifiers, event_tx.clone()).await;
+                }
+                AppEvent::Tick => {}
+                AppEvent::UpdateProgress { downloaded, total, msg, pct } => {
+                    if let ActiveModal::UpdateProgress {
+                        progress_pct,
+                        status_msg,
+                        downloaded_bytes,
+                        total_bytes,
+                        ..
+                    } = &mut state.active_modal
+                    {
+                        *progress_pct = pct;
+                        *status_msg = msg;
+                        *downloaded_bytes = downloaded;
+                        *total_bytes = total;
+                    }
+                }
+                AppEvent::UpdateFinished { success, message } => {
+                    if let ActiveModal::UpdateProgress {
+                        is_done,
+                        error,
+                        status_msg,
+                        progress_pct,
+                        ..
+                    } = &mut state.active_modal
+                    {
+                        *is_done = true;
+                        if success {
+                            *status_msg = message.clone();
+                            *progress_pct = 100;
+                            state.log(format!("✔ {}", message));
+                            state.reload_registry();
+                        } else {
+                            *error = Some(message.clone());
+                            state.log(format!("❌ Update error: {}", message));
+                        }
+                    }
+                }
+                AppEvent::UpdateCheckResult { slug, update_available, latest_version } => {
+                    let mut log_msg = None;
+                    if let Some(app) = state.registry.find_by_slug_mut(&slug) {
+                        app.update_available = update_available;
+                        app.latest_version = Some(latest_version.clone());
+                        if update_available {
+                            log_msg = Some(format!("Update found for {}: v{} -> v{}", app.name, app.version, latest_version));
+                        }
+                    }
+                    if let Some(msg) = log_msg {
+                        state.log(msg);
+                    }
+                }
+            }
+        }
+    }
+
+    disable_raw_mode()?;
+    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+    terminal.show_cursor()?;
+
+    Ok(())
+}
+
+fn trigger_background_update_check(state: &AppState, tx: mpsc::UnboundedSender<AppEvent>) {
+    let apps_to_check = state.registry.apps.clone();
+    for app in apps_to_check {
+        let sender = tx.clone();
+        tokio::spawn(async move {
+            if let Ok(res) = UpdateEngine::check_update(&app).await {
+                let _ = sender.send(AppEvent::UpdateCheckResult {
+                    slug: app.slug,
+                    update_available: res.update_available,
+                    latest_version: res.latest_version,
+                });
+            }
+        });
+    }
+}
+
+async fn handle_key_event(
+    state: &mut AppState,
+    code: KeyCode,
+    _modifiers: KeyModifiers,
+    event_tx: mpsc::UnboundedSender<AppEvent>,
+) {
+    match &mut state.active_modal {
+        ActiveModal::None => match code {
+            KeyCode::Char('q') => state.should_quit = true,
+            KeyCode::Char('?') => state.active_modal = ActiveModal::Help,
+            KeyCode::Char('/') => {
+                state.is_filtering = true;
+                state.filter_query.clear();
+            }
+            KeyCode::Char('j') | KeyCode::Down => state.select_next(),
+            KeyCode::Char('k') | KeyCode::Up => state.select_prev(),
+            KeyCode::Char('r') => {
+                state.reload_registry();
+                state.log("Registry reloaded. Checking online for updates...");
+                trigger_background_update_check(state, event_tx.clone());
+            }
+            KeyCode::Enter => {
+                if let Some(app) = state.selected_app() {
+                    let wrapper = app.wrapper_path.clone();
+                    let name = app.name.clone();
+                    state.log(format!("Launching {}...", name));
+                    tokio::spawn(async move {
+                        let _ = Command::new(&wrapper)
+                            .stdin(std::process::Stdio::null())
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
+                            .spawn();
+                    });
+                }
+            }
+            KeyCode::Char('a') => {
+                state.open_install_modal();
+            }
+            KeyCode::Char('u') => {
+                if let Some(app) = state.selected_app() {
+                    let mut app_clone = app.clone();
+                    let app_name = app_clone.name.clone();
+                    state.log(format!("Checking update for {}...", app_name));
+
+                    match UpdateEngine::check_update(&app_clone).await {
+                        Ok(res) => {
+                            if res.update_available {
+                                if res.download_url.is_none() && res.zsync_url.is_none() {
+                                    state.log(format!("{} has an update (v{}), but no downloadable AppImage asset was found online.", app_name, res.latest_version));
+                                } else {
+                                    state.log(format!(
+                                        "Update available for {}: v{} -> v{}",
+                                        app_name, app_clone.version, res.latest_version
+                                    ));
+                                    state.active_modal = ActiveModal::UpdateProgress {
+                                        title: format!("Updating {}", app_name),
+                                        progress_pct: 0,
+                                        status_msg: "Connecting to server...".to_string(),
+                                        downloaded_bytes: 0,
+                                        total_bytes: 0,
+                                        is_done: false,
+                                        error: None,
+                                    };
+
+                                    let tx = event_tx.clone();
+                                    let reg_path = state.paths.settings.registry_path.clone();
+
+                                    tokio::spawn(async move {
+                                        let update_res = UpdateEngine::perform_update(
+                                            &mut app_clone,
+                                            &res,
+                                            |down, total, msg| {
+                                                let pct = if total > 0 { ((down * 100) / total) as u16 } else { 0 };
+                                                let _ = tx.send(AppEvent::UpdateProgress {
+                                                    downloaded: down,
+                                                    total,
+                                                    msg: msg.to_string(),
+                                                    pct,
+                                                });
+                                            },
+                                        )
+                                        .await;
+
+                                        match update_res {
+                                            Ok(_) => {
+                                                if let Ok(mut reg) = RegistryStorage::load(&reg_path) {
+                                                    reg.upsert(app_clone.clone());
+                                                    let _ = RegistryStorage::save(&reg_path, &reg);
+                                                }
+                                                let _ = tx.send(AppEvent::UpdateFinished {
+                                                    success: true,
+                                                    message: format!(
+                                                        "Successfully updated {} to v{}",
+                                                        app_clone.name, app_clone.version
+                                                    ),
+                                                });
+                                            }
+                                            Err(e) => {
+                                                let _ = tx.send(AppEvent::UpdateFinished {
+                                                    success: false,
+                                                    message: e.to_string(),
+                                                });
+                                            }
+                                        }
+                                    });
+                                }
+                            } else {
+                                state.log(format!(
+                                    "✔ {} is already up to date (v{} is the latest version).",
+                                    app_name, app_clone.version
+                                ));
+                            }
+                        }
+                        Err(e) => {
+                            state.log(format!("Update check failed for {}: {}", app_name, e));
+                        }
+                    }
+                }
+            }
+            KeyCode::Char('c') => {
+                if let Some(app) = state.selected_app() {
+                    let wayland = app.exec_args.iter().any(|a| a.contains("ozone-platform"));
+                    let args = app.exec_args.iter().filter(|a| !a.contains("ozone-platform")).cloned().collect::<Vec<_>>().join(" ");
+                    state.active_modal = ActiveModal::Config {
+                        app_slug: app.slug.clone(),
+                        wayland_enabled: wayland,
+                        sandboxed_enabled: app.sandboxed,
+                        extra_args: args,
+                        selected_field: 0,
+                    };
+                }
+            }
+            KeyCode::Char('d') => {
+                if let Some(app) = state.selected_app() {
+                    let slug = app.slug.clone();
+                    match Installer::rollback(&slug, &state.paths) {
+                        Ok(restored) => {
+                            state.reload_registry();
+                            state.log(format!("Successfully rolled back {} to v{}", restored.name, restored.version));
+                        }
+                        Err(e) => {
+                            state.log(format!("Rollback failed: {}", e));
+                        }
+                    }
+                }
+            }
+            KeyCode::Char('x') => {
+                if let Some(app) = state.selected_app() {
+                    state.active_modal = ActiveModal::ConfirmDelete {
+                        app_slug: app.slug.clone(),
+                        app_name: app.name.clone(),
+                    };
+                }
+            }
+            _ => {
+                if state.is_filtering {
+                    match code {
+                        KeyCode::Esc | KeyCode::Enter => {
+                            state.is_filtering = false;
+                        }
+                        KeyCode::Backspace => {
+                            state.filter_query.pop();
+                        }
+                        KeyCode::Char(c) => {
+                            state.filter_query.push(c);
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        },
+        ActiveModal::Help => match code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Enter => {
+                state.active_modal = ActiveModal::None;
+            }
+            _ => {}
+        },
+        ActiveModal::Install {
+            discovered_files,
+            selected_file_index,
+            search_or_manual_path,
+            is_manual_mode,
+            preview_loading,
+            preview_error,
+            preview_data,
+            selected_path,
+        } => match code {
+            KeyCode::Esc => {
+                if preview_data.is_some() {
+                    *preview_data = None;
+                    *selected_path = None;
+                    *preview_error = None;
+                } else if *is_manual_mode {
+                    *is_manual_mode = false;
+                } else {
+                    state.active_modal = ActiveModal::None;
+                }
+            }
+            _ if preview_data.is_some() => {
+                // Confirmation screen
+                match code {
+                    KeyCode::Enter => {
+                        if let Some(target) = selected_path {
+                            let options = InstallOptions {
+                                custom_name: None,
+                                custom_slug: None,
+                                github_repo: None,
+                                exec_args: Vec::new(),
+                                env_vars: Vec::new(),
+                                sandboxed: false,
+                            };
+                            match Installer::install(target, options, &state.paths) {
+                                Ok(entry) => {
+                                    state.log(format!("Successfully integrated {}!", entry.name));
+                                    state.reload_registry();
+                                    state.active_modal = ActiveModal::None;
+                                }
+                                Err(e) => {
+                                    *preview_error = Some(e.to_string());
+                                }
+                            }
+                        }
+                    }
+                    KeyCode::Backspace => {
+                        *preview_data = None;
+                        *selected_path = None;
+                        *preview_error = None;
+                    }
+                    _ => {}
+                }
+            }
+            _ if !*is_manual_mode => {
+                // Discovered files list navigation
+                match code {
+                    KeyCode::Char('j') | KeyCode::Down => {
+                        if !discovered_files.is_empty() {
+                            *selected_file_index = (*selected_file_index + 1) % discovered_files.len();
+                        }
+                    }
+                    KeyCode::Char('k') | KeyCode::Up => {
+                        if !discovered_files.is_empty() {
+                            if *selected_file_index == 0 {
+                                *selected_file_index = discovered_files.len() - 1;
+                            } else {
+                                *selected_file_index -= 1;
+                            }
+                        }
+                    }
+                    KeyCode::Char('m') | KeyCode::Tab | KeyCode::Char('/') => {
+                        *is_manual_mode = true;
+                    }
+                    KeyCode::Enter => {
+                        if let Some(item) = discovered_files.get(*selected_file_index) {
+                            let path = item.path.clone();
+                            *preview_loading = true;
+                            match Installer::inspect_only(&path) {
+                                Ok(meta) => {
+                                    *preview_data = Some(meta);
+                                    *selected_path = Some(path);
+                                    *preview_error = None;
+                                }
+                                Err(e) => {
+                                    *preview_error = Some(format!("Could not inspect {}: {}", item.filename, e));
+                                }
+                            }
+                            *preview_loading = false;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {
+                // Manual input mode
+                match code {
+                    KeyCode::Tab | KeyCode::Esc => {
+                        *is_manual_mode = false;
+                    }
+                    KeyCode::Backspace => {
+                        search_or_manual_path.pop();
+                        *preview_error = None;
+                    }
+                    KeyCode::Char(c) => {
+                        search_or_manual_path.push(c);
+                        *preview_error = None;
+                    }
+                    KeyCode::Enter => {
+                        let path_str = search_or_manual_path.trim();
+                        let path = PathBuf::from(path_str);
+                        if path.exists() {
+                            *preview_loading = true;
+                            match Installer::inspect_only(&path) {
+                                Ok(meta) => {
+                                    *preview_data = Some(meta);
+                                    *selected_path = Some(path);
+                                    *preview_error = None;
+                                }
+                                Err(e) => {
+                                    *preview_error = Some(format!("Failed to inspect: {}", e));
+                                }
+                            }
+                            *preview_loading = false;
+                        } else {
+                            *preview_error = Some(format!("File '{}' not found", path_str));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        },
+        ActiveModal::UpdateProgress { is_done, .. } => match code {
+            KeyCode::Esc | KeyCode::Enter => {
+                if *is_done {
+                    state.active_modal = ActiveModal::None;
+                    state.reload_registry();
+                }
+            }
+            _ => {}
+        },
+        ActiveModal::Config { app_slug, wayland_enabled, sandboxed_enabled, extra_args, selected_field } => match code {
+            KeyCode::Esc => {
+                state.active_modal = ActiveModal::None;
+            }
+            KeyCode::Tab => {
+                *selected_field = (*selected_field + 1) % 3;
+            }
+            KeyCode::Char(' ') => {
+                if *selected_field == 0 {
+                    *wayland_enabled = !*wayland_enabled;
+                } else if *selected_field == 1 {
+                    *sandboxed_enabled = !*sandboxed_enabled;
+                }
+            }
+            KeyCode::Backspace => {
+                if *selected_field == 2 {
+                    extra_args.pop();
+                }
+            }
+            KeyCode::Char(c) if *selected_field == 2 => {
+                extra_args.push(c);
+            }
+            KeyCode::Enter => {
+                let slug = app_slug.clone();
+                let wayland = *wayland_enabled;
+                let sandboxed = *sandboxed_enabled;
+                let args_str = extra_args.clone();
+
+                if let Some(entry) = state.registry.find_by_slug_mut(&slug) {
+                    entry.sandboxed = sandboxed;
+                    let mut flags = Vec::new();
+                    if wayland {
+                        flags.push("--ozone-platform-hint=auto".to_string());
+                    }
+                    for part in args_str.split_whitespace() {
+                        flags.push(part.to_string());
+                    }
+                    entry.exec_args = flags;
+
+                    // Regenerate wrapper script
+                    let wrapper_path = entry.wrapper_path.clone();
+                    let desktop_path = entry.desktop_path.clone();
+                    let _ = WrapperGenerator::generate(entry, &wrapper_path);
+                    let _ = DesktopIntegrator::generate_desktop_entry(entry, &desktop_path);
+
+                    let _ = RegistryStorage::save(&state.paths.settings.registry_path, &state.registry);
+                    state.log(format!("Updated configuration for {}", slug));
+                }
+                state.active_modal = ActiveModal::None;
+            }
+            _ => {}
+        },
+        ActiveModal::ConfirmDelete { app_slug, app_name } => match code {
+            KeyCode::Char('y') | KeyCode::Enter => {
+                let slug = app_slug.clone();
+                let name = app_name.clone();
+                match Installer::uninstall(&slug, &state.paths) {
+                    Ok(_) => {
+                        state.log(format!("Uninstalled {}", name));
+                        state.reload_registry();
+                    }
+                    Err(e) => {
+                        state.log(format!("Failed to uninstall {}: {}", name, e));
+                    }
+                }
+                state.active_modal = ActiveModal::None;
+            }
+            KeyCode::Char('n') | KeyCode::Esc => {
+                state.active_modal = ActiveModal::None;
+            }
+            _ => {}
+        },
+    }
+}

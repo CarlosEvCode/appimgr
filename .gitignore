@@ -1,9 +1,5 @@
-# Documentation
-docs/
-
 # Rust build artifacts
 target/
-Cargo.lock
 
 # Go build artifacts
 bin/

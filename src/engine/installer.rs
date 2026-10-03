@@ -1,0 +1,305 @@
+use crate::config::AppPaths;
+use crate::engine::desktop::DesktopIntegrator;
+use crate::engine::extractor::AppImageExtractor;
+use crate::engine::inspector::AppImageInspector;
+use crate::engine::registry::RegistryStorage;
+use crate::engine::updater::UpdateEngine;
+use crate::engine::wrapper::WrapperGenerator;
+use crate::models::{AppEntry, AppImageMetadata, UpdateSource};
+use anyhow::{anyhow, Context, Result};
+use chrono::Utc;
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::Path;
+
+pub struct InstallOptions {
+    pub custom_name: Option<String>,
+    pub custom_slug: Option<String>,
+    pub github_repo: Option<String>,
+    pub exec_args: Vec<String>,
+    pub env_vars: Vec<(String, String)>,
+    pub sandboxed: bool,
+}
+
+pub struct Installer;
+
+impl Installer {
+    pub fn slugify(name: &str) -> String {
+        name.to_lowercase()
+            .chars()
+            .map(|c| if c.is_alphanumeric() { c } else { '-' })
+            .collect::<String>()
+            .split('-')
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<&str>>()
+            .join("-")
+    }
+
+    pub fn inspect_only(path: &Path) -> Result<AppImageMetadata> {
+        let inspect_res = AppImageInspector::inspect_file(path)?;
+        let extracted = AppImageExtractor::extract_metadata(path)?;
+
+        let slug = Self::slugify(&extracted.name);
+
+        let filename = path.file_name().and_then(|f| f.to_str()).unwrap_or("");
+        let version = if let Some(ref v) = extracted.version {
+            Some(UpdateEngine::normalize_version(v))
+        } else {
+            let norm = UpdateEngine::normalize_version(filename);
+            if norm.is_empty() { None } else { Some(norm) }
+        };
+
+        // If no ELF .upd_info but metainfo had a GitHub repo, use it as fallback
+        let update_source = if inspect_res.update_source == UpdateSource::None {
+            if let Some(ref gh) = extracted.github_repo_hint {
+                let parts: Vec<&str> = gh.split('/').collect();
+                if parts.len() == 2 {
+                    UpdateSource::GithubRelease {
+                        owner: parts[0].to_string(),
+                        repo: parts[1].to_string(),
+                        asset_pattern: Some(format!("*{}*x86_64*.AppImage", slug)),
+                    }
+                } else {
+                    inspect_res.update_source
+                }
+            } else {
+                inspect_res.update_source
+            }
+        } else {
+            inspect_res.update_source
+        };
+
+        Ok(AppImageMetadata {
+            name: extracted.name,
+            slug,
+            version,
+            comment: extracted.comment,
+            categories: extracted.categories,
+            mime_types: extracted.mime_types,
+            startup_wm_class: extracted.startup_wm_class,
+            update_source,
+            raw_upd_info: inspect_res.upd_info_raw,
+            appimage_type: inspect_res.appimage_type,
+        })
+    }
+
+    pub fn install(
+        source_appimage: &Path,
+        options: InstallOptions,
+        paths: &AppPaths,
+    ) -> Result<AppEntry> {
+        let inspect_res = AppImageInspector::inspect_file(source_appimage)?;
+        let extracted = AppImageExtractor::extract_metadata(source_appimage)?;
+
+        let name = options.custom_name.unwrap_or(extracted.name);
+        let slug = options.custom_slug.unwrap_or_else(|| Self::slugify(&name));
+
+        // Determine update source
+        let update_source = if let Some(repo) = options.github_repo {
+            let parts: Vec<&str> = repo.split('/').collect();
+            if parts.len() == 2 {
+                UpdateSource::GithubRelease {
+                    owner: parts[0].to_string(),
+                    repo: parts[1].to_string(),
+                    asset_pattern: None,
+                }
+            } else {
+                inspect_res.update_source
+            }
+        } else if inspect_res.update_source == UpdateSource::None {
+            if let Some(ref gh) = extracted.github_repo_hint {
+                let parts: Vec<&str> = gh.split('/').collect();
+                if parts.len() == 2 {
+                    UpdateSource::GithubRelease {
+                        owner: parts[0].to_string(),
+                        repo: parts[1].to_string(),
+                        asset_pattern: Some(format!("*{}*x86_64*.AppImage", slug)),
+                    }
+                } else {
+                    inspect_res.update_source
+                }
+            } else {
+                inspect_res.update_source
+            }
+        } else {
+            inspect_res.update_source
+        };
+
+        let source_filename = source_appimage
+            .file_name()
+            .and_then(|f| f.to_str())
+            .unwrap_or("app.AppImage");
+
+        // Extract clean version
+        let version = if let Some(ref v) = extracted.version {
+            UpdateEngine::normalize_version(v)
+        } else {
+            let norm = UpdateEngine::normalize_version(source_filename);
+            if norm.is_empty() { "1.0.0".to_string() } else { norm }
+        };
+
+        let app_dir = paths.app_dir(&slug);
+        fs::create_dir_all(&app_dir)
+            .with_context(|| format!("Failed to create directory at {:?}", app_dir))?;
+
+        let target_filename = format!("{}-{}.AppImage", slug, version);
+        let target_appimage_path = app_dir.join(&target_filename);
+
+        let mut existing_registry = RegistryStorage::load(&paths.settings.registry_path)?;
+        let mut backup_path = None;
+
+        // Check if an older version is already installed in registry
+        if let Some(existing_entry) = existing_registry.find_by_slug(&slug) {
+            if existing_entry.appimage_path.exists() && existing_entry.appimage_path != target_appimage_path {
+                let bak_name = format!("{}.bak", existing_entry.appimage_path.file_name().unwrap().to_string_lossy());
+                let bak_target = app_dir.join(&bak_name);
+                let _ = fs::rename(&existing_entry.appimage_path, &bak_target);
+                backup_path = Some(bak_target);
+            }
+        }
+
+        // Move source file to destination in ~/Applications/<slug>/ without duplicating
+        if source_appimage != target_appimage_path {
+            if let Err(_) = fs::rename(source_appimage, &target_appimage_path) {
+                // Cross-filesystem fallback
+                fs::copy(source_appimage, &target_appimage_path)
+                    .with_context(|| format!("Failed to copy AppImage to {:?}", target_appimage_path))?;
+                let _ = fs::remove_file(source_appimage);
+            }
+        }
+
+        // Set executable permissions
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = fs::metadata(&target_appimage_path) {
+            let mut perm = meta.permissions();
+            perm.set_mode(0o755);
+            fs::set_permissions(&target_appimage_path, perm).ok();
+        }
+
+        // Create symlink: current -> <target_filename>
+        let symlink_path = paths.current_symlink(&slug);
+        let _ = fs::remove_file(&symlink_path);
+        symlink(&target_filename, &symlink_path)
+            .with_context(|| format!("Failed to create symlink at {:?}", symlink_path))?;
+
+        // Install icon
+        let icon_path = if let (Some(bytes), Some(ext)) = (extracted.icon_bytes, extracted.icon_extension) {
+            DesktopIntegrator::install_icon(&paths.settings.icons_dir, &slug, &bytes, &ext).ok()
+        } else {
+            None
+        };
+
+        // Setup launch flags
+        let mut exec_args = options.exec_args;
+        if paths.settings.auto_wayland && !exec_args.iter().any(|a| a.contains("ozone-platform")) {
+            exec_args.push("--ozone-platform-hint=auto".to_string());
+        }
+
+        let wrapper_path = paths.wrapper_path(&slug);
+        let desktop_path = paths.desktop_path(&slug);
+        let size_bytes = fs::metadata(&target_appimage_path).map(|m| m.len()).unwrap_or(0);
+
+        let entry = AppEntry {
+            slug: slug.clone(),
+            name,
+            version: version.clone(),
+            latest_version: Some(version),
+            update_available: false,
+            update_source,
+            appimage_path: target_appimage_path,
+            backup_path,
+            wrapper_path: wrapper_path.clone(),
+            desktop_path: desktop_path.clone(),
+            icon_path,
+            categories: extracted.categories,
+            exec_args,
+            env_vars: options.env_vars,
+            sandboxed: options.sandboxed || paths.settings.default_sandbox,
+            bwrap_profile: None,
+            installed_at: Utc::now(),
+            updated_at: Utc::now(),
+            size_bytes,
+        };
+
+        // Generate Wrapper
+        WrapperGenerator::generate(&entry, &wrapper_path)?;
+
+        // Generate Desktop file
+        DesktopIntegrator::generate_desktop_entry(&entry, &desktop_path)?;
+
+        // Update Registry
+        existing_registry.upsert(entry.clone());
+        RegistryStorage::save(&paths.settings.registry_path, &existing_registry)?;
+
+        Ok(entry)
+    }
+
+    pub fn uninstall(slug: &str, paths: &AppPaths) -> Result<AppEntry> {
+        let mut registry = RegistryStorage::load(&paths.settings.registry_path)?;
+        let entry = registry
+            .remove_by_slug(slug)
+            .ok_or_else(|| anyhow!("AppImage '{}' not found in registry", slug))?;
+
+        let _ = fs::remove_file(&entry.desktop_path);
+        let _ = fs::remove_file(&entry.wrapper_path);
+
+        if let Some(ref icon) = entry.icon_path {
+            let _ = fs::remove_file(icon);
+        }
+
+        let app_dir = paths.app_dir(slug);
+        let _ = fs::remove_dir_all(app_dir);
+
+        RegistryStorage::save(&paths.settings.registry_path, &registry)?;
+
+        Ok(entry)
+    }
+
+    pub fn rollback(slug: &str, paths: &AppPaths) -> Result<AppEntry> {
+        let mut registry = RegistryStorage::load(&paths.settings.registry_path)?;
+        let entry = registry
+            .find_by_slug_mut(slug)
+            .ok_or_else(|| anyhow!("AppImage '{}' not found in registry", slug))?;
+
+        let backup = entry.backup_path.clone().ok_or_else(|| anyhow!("No rollback version (.bak) found for '{}'", slug))?;
+        if !backup.exists() {
+            return Err(anyhow!("Backup file {:?} no longer exists", backup));
+        }
+
+        let app_dir = paths.app_dir(slug);
+        let current_symlink = paths.current_symlink(slug);
+
+        let bak_filename = backup.file_name().unwrap().to_string_lossy().replace(".bak", "");
+        let restored_path = app_dir.join(&bak_filename);
+
+        fs::rename(&backup, &restored_path)?;
+
+        let _ = fs::remove_file(&current_symlink);
+        symlink(&bak_filename, &current_symlink)?;
+
+        entry.version = UpdateEngine::normalize_version(&bak_filename);
+        entry.appimage_path = restored_path.clone();
+        entry.backup_path = None;
+        entry.updated_at = Utc::now();
+        if let Ok(meta) = fs::metadata(&restored_path) {
+            entry.size_bytes = meta.len();
+        }
+
+        let updated_entry = entry.clone();
+        RegistryStorage::save(&paths.settings.registry_path, &registry)?;
+
+        Ok(updated_entry)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_slugify() {
+        assert_eq!(Installer::slugify("Obsidian"), "obsidian");
+        assert_eq!(Installer::slugify("Krita 5.2.2!"), "krita-5-2-2");
+        assert_eq!(Installer::slugify("DuckStation PSX"), "duckstation-psx");
+    }
+}
