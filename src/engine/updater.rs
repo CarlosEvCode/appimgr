@@ -21,6 +21,7 @@ pub struct GithubRelease {
     pub tag_name: String,
     pub name: Option<String>,
     pub prerelease: bool,
+    pub published_at: Option<String>,
     pub assets: Vec<GithubReleaseAsset>,
 }
 
@@ -375,19 +376,30 @@ impl UpdateEngine {
         // Discover fallback version if release tag is generic (latest, rolling, continuous)
         let mut fallback_version = None;
         let norm_tag = Self::normalize_version(&release.tag_name);
-        if norm_tag.is_empty() || release.tag_name == "latest" || release.tag_name == "continuous" || release.tag_name == "rolling" {
-            // Check other releases in repo for the most recent versioned release tag
-            for r in &releases {
-                let v = Self::normalize_version(&r.tag_name);
-                if !v.is_empty() && v != "latest" && v != "continuous" && v.chars().any(|c| c.is_ascii_digit()) {
-                    fallback_version = Some(v);
-                    break;
+        if norm_tag.is_empty() || release.tag_name == "latest" || release.tag_name == "continuous" || release.tag_name == "rolling" || release.tag_name == "preview" {
+            if include_rolling {
+                if let Some(ref pub_at) = release.published_at {
+                    if pub_at.len() >= 10 {
+                        let date_str = pub_at[0..10].replace('-', ".");
+                        fallback_version = Some(format!("rolling-{}", date_str));
+                    }
                 }
-                if let Some(ref rname) = r.name {
-                    let vn = Self::normalize_version(rname);
-                    if !vn.is_empty() && vn.chars().any(|c| c.is_ascii_digit()) {
-                        fallback_version = Some(vn);
+            }
+
+            if fallback_version.is_none() {
+                // Check other releases in repo for the most recent versioned release tag
+                for r in &releases {
+                    let v = Self::normalize_version(&r.tag_name);
+                    if !v.is_empty() && v != "latest" && v != "continuous" && v != "rolling" && v != "preview" && v.chars().any(|c| c.is_ascii_digit()) {
+                        fallback_version = Some(v);
                         break;
+                    }
+                    if let Some(ref rname) = r.name {
+                        let vn = Self::normalize_version(rname);
+                        if !vn.is_empty() && vn.chars().any(|c| c.is_ascii_digit()) {
+                            fallback_version = Some(vn);
+                            break;
+                        }
                     }
                 }
             }
@@ -529,7 +541,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_duckstation_check() {
-        let entry = AppEntry {
+        // 1. Test Rolling Release Channel (gets latest continuous build with date)
+        let mut entry = AppEntry {
             slug: "duckstation".to_string(),
             name: "DuckStation".to_string(),
             version: "0.1-11752".to_string(),
@@ -556,7 +569,21 @@ mod tests {
             size_bytes: 1000,
         };
 
-        let res = UpdateEngine::check_update(&entry).await.unwrap();
-        assert_eq!(res.latest_version, "0.1-11894");
+        let res_rolling = UpdateEngine::check_update(&entry).await.unwrap();
+        println!("DuckStation rolling check result: {:?}", res_rolling);
+        assert!(res_rolling.update_available);
+        assert!(res_rolling.latest_version.starts_with("rolling-"));
+
+        // 2. Test Stable Channel Only (gets tagged stable release v0.1-11894)
+        entry.update_source = UpdateSource::GithubRelease {
+            owner: "stenzek".to_string(),
+            repo: "duckstation".to_string(),
+            asset_pattern: Some("*duckstation*.AppImage".to_string()),
+            include_rolling: false,
+        };
+        let res_stable = UpdateEngine::check_update(&entry).await.unwrap();
+        println!("DuckStation stable check result: {:?}", res_stable);
+        assert!(res_stable.update_available);
+        assert_eq!(res_stable.latest_version, "0.1-11894");
     }
 }
