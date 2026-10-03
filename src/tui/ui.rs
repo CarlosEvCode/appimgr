@@ -57,8 +57,30 @@ pub fn draw(f: &mut Frame, state: &AppState) {
         ActiveModal::UpdateProgress { title, progress_pct, status_msg, downloaded_bytes, total_bytes, is_done, error } => {
             draw_update_modal(f, size, title, *progress_pct, status_msg, *downloaded_bytes, *total_bytes, *is_done, error.as_deref());
         }
-        ActiveModal::Config { app_slug, wayland_enabled, sandboxed_enabled, extra_args, selected_field } => {
-            draw_config_modal(f, size, app_slug, *wayland_enabled, *sandboxed_enabled, extra_args, *selected_field);
+        ActiveModal::Config {
+            app_slug,
+            source_type_idx,
+            github_repo,
+            asset_pattern,
+            direct_url,
+            wayland_enabled,
+            sandboxed_enabled,
+            extra_args,
+            selected_field,
+        } => {
+            draw_config_modal(
+                f,
+                size,
+                app_slug,
+                *source_type_idx,
+                github_repo,
+                asset_pattern,
+                direct_url,
+                *wayland_enabled,
+                *sandboxed_enabled,
+                extra_args,
+                *selected_field,
+            );
         }
         ActiveModal::ConfirmDelete { app_slug: _, app_name } => {
             draw_confirm_delete_modal(f, size, app_name);
@@ -667,12 +689,16 @@ fn draw_config_modal(
     f: &mut Frame,
     area: Rect,
     app_slug: &str,
+    source_type_idx: usize,
+    github_repo: &str,
+    asset_pattern: &str,
+    direct_url: &str,
     wayland_enabled: bool,
     sandboxed_enabled: bool,
     extra_args: &str,
     selected_field: usize,
 ) {
-    let modal_area = centered_rect(65, 55, area);
+    let modal_area = centered_rect(75, 78, area);
     f.render_widget(Clear, modal_area);
 
     let block = Block::default()
@@ -681,31 +707,83 @@ fn draw_config_modal(
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(Color::Cyan));
 
-    let f0_style = if selected_field == 0 { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default().fg(Color::White) };
-    let f1_style = if selected_field == 1 { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default().fg(Color::White) };
-    let f2_style = if selected_field == 2 { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default().fg(Color::White) };
+    let source_types = [
+        "GitHub Releases API (Fallback)",
+        "Direct zsync / HTTP URL",
+        "Embedded .upd_info (ELF Default)",
+        "Disabled / Manual Updates Only",
+    ];
 
-    let lines = vec![
-        Line::from("Customize runtime arguments and security sandboxing:"),
-        Line::from(""),
+    let current_source_name = source_types.get(source_type_idx).unwrap_or(&"Custom");
+
+    let sel = |field: usize| -> Style {
+        if selected_field == field {
+            Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::White)
+        }
+    };
+
+    let mut lines = vec![
         Line::from(vec![
-            Span::styled(format!(" [ {} ]  Wayland Native Flags (--ozone-platform-hint=auto)", if wayland_enabled { "X" } else { " " }), f0_style),
+            Span::styled("─ Update Source Configuration ───────────────────────────────", Style::default().fg(Color::Rgb(90, 130, 180))),
         ]),
         Line::from(vec![
-            Span::styled(format!(" [ {} ]  Bubblewrap Sandbox Isolation (bwrap)", if sandboxed_enabled { "X" } else { " " }), f1_style),
-        ]),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled(" Extra Launch Arguments:", f2_style),
-        ]),
-        Line::from(vec![
-            Span::styled(format!(" > {}_", extra_args), Style::default().fg(Color::Cyan)),
-        ]),
-        Line::from(""),
-        Line::from(vec![
-            Span::styled("[Tab] Switch Field  •  [Space] Toggle  •  [Enter] Save  •  [Esc] Cancel", Style::default().fg(Color::DarkGray)),
+            Span::styled("  Update Mode:          ", sel(0)),
+            Span::styled(format!("◄ {} ►", current_source_name), if selected_field == 0 { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default().fg(Color::Cyan) }),
+            Span::styled(" (Space / ◄ / ► to change)", Style::default().fg(Color::DarkGray)),
         ]),
     ];
+
+    if source_type_idx == 0 {
+        // GitHub Releases
+        lines.push(Line::from(vec![
+            Span::styled("  GitHub Repo:          ", sel(1)),
+            Span::styled(if github_repo.is_empty() { "owner/repo (e.g. stenzek/duckstation)" } else { github_repo }, if github_repo.is_empty() { Style::default().fg(Color::DarkGray) } else { Style::default().fg(Color::Yellow) }),
+            if selected_field == 1 { Span::styled("_", Style::default().fg(Color::Yellow)) } else { Span::raw("") },
+        ]));
+        lines.push(Line::from(vec![
+            Span::styled("  Asset Name Pattern:   ", sel(2)),
+            Span::styled(if asset_pattern.is_empty() { "Exact filename or glob (e.g. DuckStation-x64.AppImage or *.AppImage)" } else { asset_pattern }, if asset_pattern.is_empty() { Style::default().fg(Color::DarkGray) } else { Style::default().fg(Color::Yellow) }),
+            if selected_field == 2 { Span::styled("_", Style::default().fg(Color::Yellow)) } else { Span::raw("") },
+        ]));
+        lines.push(Line::from(vec![
+            Span::styled("    ℹ Tip: Use exact name (no asterisk) for fixed names, or *version*.AppImage for tagged files.", Style::default().fg(Color::DarkGray)),
+        ]));
+    } else if source_type_idx == 1 {
+        // Direct URL
+        lines.push(Line::from(vec![
+            Span::styled("  Direct Download URL:  ", sel(1)),
+            Span::styled(if direct_url.is_empty() { "https://domain.com/app.AppImage(.zsync)" } else { direct_url }, if direct_url.is_empty() { Style::default().fg(Color::DarkGray) } else { Style::default().fg(Color::Yellow) }),
+            if selected_field == 1 { Span::styled("_", Style::default().fg(Color::Yellow)) } else { Span::raw("") },
+        ]));
+    } else {
+        lines.push(Line::from(vec![
+            Span::styled("    ℹ Uses embedded AppImage update information if present, or manual additions.", Style::default().fg(Color::DarkGray)),
+        ]));
+    }
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled("─ Runtime Flags & Security Sandboxing ──────────────────────", Style::default().fg(Color::Rgb(90, 130, 180))),
+    ]));
+
+    lines.push(Line::from(vec![
+        Span::styled(format!("  [ {} ]  Wayland Native Flags (--ozone-platform-hint=auto)", if wayland_enabled { "X" } else { " " }), sel(3)),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled(format!("  [ {} ]  Bubblewrap Sandbox Isolation (bwrap container)", if sandboxed_enabled { "X" } else { " " }), sel(4)),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled("  Extra Launch Arguments: ", sel(5)),
+        Span::styled(if extra_args.is_empty() { "(none)" } else { extra_args }, if extra_args.is_empty() { Style::default().fg(Color::DarkGray) } else { Style::default().fg(Color::Cyan) }),
+        if selected_field == 5 { Span::styled("_", Style::default().fg(Color::Yellow)) } else { Span::raw("") },
+    ]));
+
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled("[Tab / ↓ / ↑] Switch Field  •  [Space / ◄ / ►] Cycle / Toggle  •  [Enter] Save  •  [Esc] Cancel", Style::default().fg(Color::DarkGray)),
+    ]));
 
     let p = Paragraph::new(lines).block(block).wrap(Wrap { trim: true });
     f.render_widget(p, modal_area);

@@ -31,10 +31,14 @@ pub enum ActiveModal {
     },
     Config {
         app_slug: String,
+        source_type_idx: usize, // 0: GitHub Release, 1: Direct URL, 2: Embedded / Default, 3: None (Manual)
+        github_repo: String,
+        asset_pattern: String,
+        direct_url: String,
         wayland_enabled: bool,
         sandboxed_enabled: bool,
         extra_args: String,
-        selected_field: usize, // 0: wayland, 1: sandbox, 2: extra_args
+        selected_field: usize, // 0: Source Type, 1: Repo / URL, 2: Asset Pattern, 3: Wayland, 4: Sandbox, 5: Extra Args
     },
     ConfirmDelete {
         app_slug: String,

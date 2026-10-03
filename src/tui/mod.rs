@@ -8,6 +8,7 @@ use crate::engine::installer::{InstallOptions, Installer};
 use crate::engine::registry::RegistryStorage;
 use crate::engine::updater::UpdateEngine;
 use crate::engine::wrapper::WrapperGenerator;
+use crate::models::UpdateSource;
 use app::{ActiveModal, AppState};
 use crossterm::{
     event::{KeyCode, KeyModifiers},
@@ -244,8 +245,28 @@ async fn handle_key_event(
                 if let Some(app) = state.selected_app() {
                     let wayland = app.exec_args.iter().any(|a| a.contains("ozone-platform"));
                     let args = app.exec_args.iter().filter(|a| !a.contains("ozone-platform")).cloned().collect::<Vec<_>>().join(" ");
+
+                    let (source_type_idx, github_repo, asset_pattern, direct_url) = match &app.update_source {
+                        UpdateSource::GithubRelease { owner, repo, asset_pattern } => {
+                            (0, format!("{}/{}", owner, repo), asset_pattern.clone().unwrap_or_default(), String::new())
+                        }
+                        UpdateSource::Zsync { url } | UpdateSource::Url { url } => {
+                            (1, String::new(), String::new(), url.clone())
+                        }
+                        UpdateSource::GithubZsync { owner, repo, zsync_asset, .. } => {
+                            (0, format!("{}/{}", owner, repo), zsync_asset.clone(), String::new())
+                        }
+                        UpdateSource::None => {
+                            (3, String::new(), String::new(), String::new())
+                        }
+                    };
+
                     state.active_modal = ActiveModal::Config {
                         app_slug: app.slug.clone(),
+                        source_type_idx,
+                        github_repo,
+                        asset_pattern,
+                        direct_url,
                         wayland_enabled: wayland,
                         sandboxed_enabled: app.sandboxed,
                         extra_args: args,
@@ -320,7 +341,6 @@ async fn handle_key_event(
                 }
             }
             _ if preview_data.is_some() => {
-                // Confirmation screen
                 match code {
                     KeyCode::Enter => {
                         if let Some(target) = selected_path {
@@ -353,7 +373,6 @@ async fn handle_key_event(
                 }
             }
             _ if !*is_manual_mode => {
-                // Discovered files list navigation
                 match code {
                     KeyCode::Char('j') | KeyCode::Down => {
                         if !discovered_files.is_empty() {
@@ -393,7 +412,6 @@ async fn handle_key_event(
                 }
             }
             _ => {
-                // Manual input mode
                 match code {
                     KeyCode::Tab | KeyCode::Esc => {
                         *is_manual_mode = false;
@@ -439,33 +457,84 @@ async fn handle_key_event(
             }
             _ => {}
         },
-        ActiveModal::Config { app_slug, wayland_enabled, sandboxed_enabled, extra_args, selected_field } => match code {
+        ActiveModal::Config {
+            app_slug,
+            source_type_idx,
+            github_repo,
+            asset_pattern,
+            direct_url,
+            wayland_enabled,
+            sandboxed_enabled,
+            extra_args,
+            selected_field,
+        } => match code {
             KeyCode::Esc => {
                 state.active_modal = ActiveModal::None;
             }
-            KeyCode::Tab => {
-                *selected_field = (*selected_field + 1) % 3;
+            KeyCode::Tab | KeyCode::Down => {
+                *selected_field = (*selected_field + 1) % 6;
             }
-            KeyCode::Char(' ') => {
+            KeyCode::Up => {
+                *selected_field = if *selected_field == 0 { 5 } else { *selected_field - 1 };
+            }
+            KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right => {
                 if *selected_field == 0 {
+                    if code == KeyCode::Left {
+                        *source_type_idx = if *source_type_idx == 0 { 3 } else { *source_type_idx - 1 };
+                    } else {
+                        *source_type_idx = (*source_type_idx + 1) % 4;
+                    }
+                } else if *selected_field == 3 {
                     *wayland_enabled = !*wayland_enabled;
-                } else if *selected_field == 1 {
+                } else if *selected_field == 4 {
                     *sandboxed_enabled = !*sandboxed_enabled;
                 }
             }
-            KeyCode::Backspace => {
-                if *selected_field == 2 {
+            KeyCode::Backspace => match *selected_field {
+                1 => {
+                    if *source_type_idx == 0 {
+                        github_repo.pop();
+                    } else if *source_type_idx == 1 {
+                        direct_url.pop();
+                    }
+                }
+                2 => {
+                    if *source_type_idx == 0 {
+                        asset_pattern.pop();
+                    }
+                }
+                5 => {
                     extra_args.pop();
                 }
-            }
-            KeyCode::Char(c) if *selected_field == 2 => {
-                extra_args.push(c);
-            }
+                _ => {}
+            },
+            KeyCode::Char(c) => match *selected_field {
+                1 => {
+                    if *source_type_idx == 0 {
+                        github_repo.push(c);
+                    } else if *source_type_idx == 1 {
+                        direct_url.push(c);
+                    }
+                }
+                2 => {
+                    if *source_type_idx == 0 {
+                        asset_pattern.push(c);
+                    }
+                }
+                5 => {
+                    extra_args.push(c);
+                }
+                _ => {}
+            },
             KeyCode::Enter => {
                 let slug = app_slug.clone();
                 let wayland = *wayland_enabled;
                 let sandboxed = *sandboxed_enabled;
                 let args_str = extra_args.clone();
+                let s_type = *source_type_idx;
+                let gh = github_repo.clone();
+                let pattern = asset_pattern.clone();
+                let url = direct_url.clone();
 
                 if let Some(entry) = state.registry.find_by_slug_mut(&slug) {
                     entry.sandboxed = sandboxed;
@@ -478,6 +547,39 @@ async fn handle_key_event(
                     }
                     entry.exec_args = flags;
 
+                    // Update source mapping
+                    match s_type {
+                        0 => {
+                            // GitHub Release
+                            let parts: Vec<&str> = gh.split('/').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+                            if parts.len() == 2 {
+                                entry.update_source = UpdateSource::GithubRelease {
+                                    owner: parts[0].to_string(),
+                                    repo: parts[1].to_string(),
+                                    asset_pattern: if pattern.trim().is_empty() { None } else { Some(pattern.trim().to_string()) },
+                                };
+                            }
+                        }
+                        1 => {
+                            // Direct URL
+                            if !url.trim().is_empty() {
+                                if url.ends_with(".zsync") {
+                                    entry.update_source = UpdateSource::Zsync { url: url.trim().to_string() };
+                                } else {
+                                    entry.update_source = UpdateSource::Url { url: url.trim().to_string() };
+                                }
+                            }
+                        }
+                        2 => {
+                            // Default / Embedded (inspect again or retain)
+                        }
+                        3 => {
+                            // Manual only
+                            entry.update_source = UpdateSource::None;
+                        }
+                        _ => {}
+                    }
+
                     // Regenerate wrapper script
                     let wrapper_path = entry.wrapper_path.clone();
                     let desktop_path = entry.desktop_path.clone();
@@ -485,7 +587,7 @@ async fn handle_key_event(
                     let _ = DesktopIntegrator::generate_desktop_entry(entry, &desktop_path);
 
                     let _ = RegistryStorage::save(&state.paths.settings.registry_path, &state.registry);
-                    state.log(format!("Updated configuration for {}", slug));
+                    state.log(format!("Saved configuration for {}", slug));
                 }
                 state.active_modal = ActiveModal::None;
             }
