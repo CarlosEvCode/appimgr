@@ -28,8 +28,14 @@ pub enum UpdateSource {
         owner: String,
         repo: String,
         asset_pattern: Option<String>,
+        #[serde(default = "default_true")]
+        include_rolling: bool,
     },
     None,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

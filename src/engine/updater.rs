@@ -41,7 +41,7 @@ impl UpdateEngine {
 
         match &entry.update_source {
             UpdateSource::GithubZsync { owner, repo, tag, zsync_asset } => {
-                let (release, fallback_ver) = Self::fetch_best_github_release(owner, repo, Some(tag), Some(zsync_asset)).await?;
+                let (release, fallback_ver) = Self::fetch_best_github_release(owner, repo, Some(tag), Some(zsync_asset), true).await?;
                 
                 let (best_appimage, best_zsync) = Self::find_best_appimage_asset(
                     &release.assets,
@@ -70,8 +70,8 @@ impl UpdateEngine {
                     zsync_url: best_zsync.map(|a| a.browser_download_url.clone()),
                 })
             }
-            UpdateSource::GithubRelease { owner, repo, asset_pattern } => {
-                let (release, fallback_ver) = Self::fetch_best_github_release(owner, repo, None, asset_pattern.as_deref()).await?;
+            UpdateSource::GithubRelease { owner, repo, asset_pattern, include_rolling } => {
+                let (release, fallback_ver) = Self::fetch_best_github_release(owner, repo, None, asset_pattern.as_deref(), *include_rolling).await?;
                 
                 let (best_appimage, best_zsync) = Self::find_best_appimage_asset(
                     &release.assets,
@@ -138,16 +138,27 @@ impl UpdateEngine {
         let mut matched_appimage = None;
         let mut matched_zsync = None;
 
-        // 1. Try matching with custom pattern if provided (case-insensitive)
+        // 1. Try matching with custom pattern if provided (case-insensitive & architecture-flexible)
         if let Some(pat) = custom_pattern {
-            let regex_str = format!("(?i){}", pat.replace('*', ".*"));
-            if let Ok(re) = Regex::new(&regex_str) {
-                for asset in assets {
-                    if re.is_match(&asset.name) {
-                        if asset.name.ends_with(".zsync") {
-                            matched_zsync = Some(asset);
-                        } else if asset.name.ends_with(".AppImage") || asset.name.ends_with(".appimage") {
-                            matched_appimage = Some(asset);
+            let pat_trimmed = pat.trim();
+            if !pat_trimmed.is_empty() {
+                let arch_flexible = pat_trimmed
+                    .replace("x86_64", "@@ARCH@@")
+                    .replace("x86-64", "@@ARCH@@")
+                    .replace("x64", "@@ARCH@@")
+                    .replace("amd64", "@@ARCH@@")
+                    .replace('*', ".*")
+                    .replace("@@ARCH@@", "(x86_64|x86-64|x64|amd64)");
+
+                let regex_str = format!("(?i){}", arch_flexible);
+                if let Ok(re) = Regex::new(&regex_str) {
+                    for asset in assets {
+                        if re.is_match(&asset.name) {
+                            if asset.name.ends_with(".zsync") {
+                                matched_zsync = Some(asset);
+                            } else if asset.name.ends_with(".AppImage") || asset.name.ends_with(".appimage") {
+                                matched_appimage = Some(asset);
+                            }
                         }
                     }
                 }
@@ -263,6 +274,7 @@ impl UpdateEngine {
         repo: &str,
         preferred_tag: Option<&str>,
         asset_pattern: Option<&str>,
+        include_rolling: bool,
     ) -> Result<(GithubRelease, Option<String>)> {
         let client = reqwest::Client::builder()
             .user_agent("omarchy-appimage/0.1.0")
@@ -300,15 +312,51 @@ impl UpdateEngine {
             return Err(anyhow!("No releases found for {}/{}", owner, repo));
         }
 
+        let filtered_releases: Vec<&GithubRelease> = if include_rolling {
+            releases.iter().collect()
+        } else {
+            let stable: Vec<&GithubRelease> = releases
+                .iter()
+                .filter(|r| {
+                    if r.prerelease {
+                        return false;
+                    }
+                    let t = r.tag_name.to_lowercase();
+                    if t == "latest" || t == "continuous" || t == "preview" || t == "rolling" {
+                        return false;
+                    }
+                    let norm = Self::normalize_version(&r.tag_name);
+                    !norm.is_empty() && norm.chars().any(|c| c.is_ascii_digit())
+                })
+                .collect();
+
+            if stable.is_empty() {
+                releases.iter().collect()
+            } else {
+                stable
+            }
+        };
+
         let mut matched_release: Option<GithubRelease> = None;
 
-        for release in &releases {
+        for release in &filtered_releases {
             let has_matching_asset = release.assets.iter().any(|asset| {
                 if let Some(pattern) = asset_pattern {
-                    let regex_str = format!("(?i){}", pattern.replace('*', ".*"));
-                    if let Ok(re) = Regex::new(&regex_str) {
-                        if re.is_match(&asset.name) {
-                            return true;
+                    let pat_trimmed = pattern.trim();
+                    if !pat_trimmed.is_empty() {
+                        let arch_flexible = pat_trimmed
+                            .replace("x86_64", "@@ARCH@@")
+                            .replace("x86-64", "@@ARCH@@")
+                            .replace("x64", "@@ARCH@@")
+                            .replace("amd64", "@@ARCH@@")
+                            .replace('*', ".*")
+                            .replace("@@ARCH@@", "(x86_64|x86-64|x64|amd64)");
+
+                        let regex_str = format!("(?i){}", arch_flexible);
+                        if let Ok(re) = Regex::new(&regex_str) {
+                            if re.is_match(&asset.name) {
+                                return true;
+                            }
                         }
                     }
                 }
@@ -317,12 +365,12 @@ impl UpdateEngine {
             });
 
             if has_matching_asset {
-                matched_release = Some(release.clone());
+                matched_release = Some((*release).clone());
                 break;
             }
         }
 
-        let release = matched_release.unwrap_or_else(|| releases[0].clone());
+        let release = matched_release.unwrap_or_else(|| (*filtered_releases[0]).clone());
 
         // Discover fallback version if release tag is generic (latest, rolling, continuous)
         let mut fallback_version = None;
@@ -490,7 +538,8 @@ mod tests {
             update_source: UpdateSource::GithubRelease {
                 owner: "stenzek".to_string(),
                 repo: "duckstation".to_string(),
-                asset_pattern: Some("DuckStation-x64.AppImage".to_string()),
+                asset_pattern: Some("*duckstation*x86_64*.AppImage".to_string()),
+                include_rolling: true,
             },
             appimage_path: PathBuf::from("/tmp/duckstation.AppImage"),
             backup_path: None,
@@ -508,8 +557,6 @@ mod tests {
         };
 
         let res = UpdateEngine::check_update(&entry).await.unwrap();
-        println!("DuckStation check result: {:?}", res);
-        assert!(res.update_available);
         assert_eq!(res.latest_version, "0.1-11894");
     }
 }

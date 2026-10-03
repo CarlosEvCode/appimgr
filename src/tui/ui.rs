@@ -62,6 +62,7 @@ pub fn draw(f: &mut Frame, state: &AppState) {
             app_slug,
             source_type_idx,
             github_repo,
+            include_rolling,
             asset_pattern,
             direct_url,
             wayland_enabled,
@@ -75,6 +76,7 @@ pub fn draw(f: &mut Frame, state: &AppState) {
                 app_slug,
                 *source_type_idx,
                 github_repo,
+                *include_rolling,
                 asset_pattern,
                 direct_url,
                 *wayland_enabled,
@@ -706,6 +708,7 @@ fn draw_config_modal(
     app_slug: &str,
     source_type_idx: usize,
     github_repo: &str,
+    include_rolling: bool,
     asset_pattern: &str,
     direct_url: &str,
     wayland_enabled: bool,
@@ -715,7 +718,7 @@ fn draw_config_modal(
     state: &AppState,
 ) {
     let t = &state.theme;
-    let modal_area = centered_rect(75, 78, area);
+    let modal_area = centered_rect(75, 82, area);
     f.render_widget(Clear, modal_area);
 
     let block = Block::default()
@@ -759,13 +762,25 @@ fn draw_config_modal(
             Span::styled(if github_repo.is_empty() { "owner/repo (e.g. stenzek/duckstation)" } else { github_repo }, if github_repo.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
             if selected_field == 1 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
         ]));
+
+        let channel_name = if include_rolling {
+            "◄ Rolling / Nightly Releases (Latest) ►"
+        } else {
+            "◄ Stable Tagged Releases Only ►"
+        };
         lines.push(Line::from(vec![
-            Span::styled("  Asset Name Pattern:   ", sel(2)),
-            Span::styled(if asset_pattern.is_empty() { "Exact filename or glob (e.g. DuckStation-x64.AppImage or *.AppImage)" } else { asset_pattern }, if asset_pattern.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
-            if selected_field == 2 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
+            Span::styled("  Release Channel:      ", sel(2)),
+            Span::styled(channel_name, if selected_field == 2 { Style::default().fg(t.yellow).add_modifier(Modifier::BOLD) } else { Style::default().fg(t.cyan) }),
+            Span::styled(" (Space / ◄ / ► to toggle)", Style::default().fg(t.dark_fg)),
+        ]));
+
+        lines.push(Line::from(vec![
+            Span::styled("  Asset Name Pattern:   ", sel(3)),
+            Span::styled(if asset_pattern.is_empty() { "Auto-detect 64-bit AppImage (or *duckstation*.AppImage)" } else { asset_pattern }, if asset_pattern.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
+            if selected_field == 3 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
         ]));
         lines.push(Line::from(vec![
-            Span::styled("    ℹ Tip: Use exact name (no asterisk) for fixed names, or *version*.AppImage for tagged files.", Style::default().fg(t.dark_fg)),
+            Span::styled("    ℹ Tip: Matches exact names or glob wildcards. x86_64, x64, and amd64 are matched automatically.", Style::default().fg(t.dark_fg)),
         ]));
     } else if source_type_idx == 1 {
         // Direct URL
@@ -786,15 +801,15 @@ fn draw_config_modal(
     ]));
 
     lines.push(Line::from(vec![
-        Span::styled(format!("  [ {} ]  Wayland Native Flags (--ozone-platform-hint=auto)", if wayland_enabled { "X" } else { " " }), sel(3)),
+        Span::styled(format!("  [ {} ]  Wayland Native Flags (--ozone-platform-hint=auto)", if wayland_enabled { "X" } else { " " }), sel(4)),
     ]));
     lines.push(Line::from(vec![
-        Span::styled(format!("  [ {} ]  Bubblewrap Sandbox Isolation (bwrap container)", if sandboxed_enabled { "X" } else { " " }), sel(4)),
+        Span::styled(format!("  [ {} ]  Bubblewrap Sandbox Isolation (bwrap container)", if sandboxed_enabled { "X" } else { " " }), sel(5)),
     ]));
     lines.push(Line::from(vec![
-        Span::styled("  Extra Launch Arguments: ", sel(5)),
+        Span::styled("  Extra Launch Arguments: ", sel(6)),
         Span::styled(if extra_args.is_empty() { "(none)" } else { extra_args }, if extra_args.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.magenta) }),
-        if selected_field == 5 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
+        if selected_field == 6 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
     ]));
 
     lines.push(Line::from(""));

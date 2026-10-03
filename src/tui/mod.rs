@@ -247,18 +247,18 @@ async fn handle_key_event(
                     let wayland = app.exec_args.iter().any(|a| a.contains("ozone-platform"));
                     let args = app.exec_args.iter().filter(|a| !a.contains("ozone-platform")).cloned().collect::<Vec<_>>().join(" ");
 
-                    let (source_type_idx, github_repo, asset_pattern, direct_url) = match &app.update_source {
-                        UpdateSource::GithubRelease { owner, repo, asset_pattern } => {
-                            (0, format!("{}/{}", owner, repo), asset_pattern.clone().unwrap_or_default(), String::new())
+                    let (source_type_idx, github_repo, include_rolling, asset_pattern, direct_url) = match &app.update_source {
+                        UpdateSource::GithubRelease { owner, repo, asset_pattern, include_rolling } => {
+                            (0, format!("{}/{}", owner, repo), *include_rolling, asset_pattern.clone().unwrap_or_default(), String::new())
                         }
                         UpdateSource::Zsync { url } | UpdateSource::Url { url } => {
-                            (1, String::new(), String::new(), url.clone())
+                            (1, String::new(), false, String::new(), url.clone())
                         }
                         UpdateSource::GithubZsync { owner, repo, zsync_asset, .. } => {
-                            (0, format!("{}/{}", owner, repo), zsync_asset.clone(), String::new())
+                            (0, format!("{}/{}", owner, repo), true, zsync_asset.clone(), String::new())
                         }
                         UpdateSource::None => {
-                            (3, String::new(), String::new(), String::new())
+                            (3, String::new(), false, String::new(), String::new())
                         }
                     };
 
@@ -266,6 +266,7 @@ async fn handle_key_event(
                         app_slug: app.slug.clone(),
                         source_type_idx,
                         github_repo,
+                        include_rolling,
                         asset_pattern,
                         direct_url,
                         wayland_enabled: wayland,
@@ -462,6 +463,7 @@ async fn handle_key_event(
             app_slug,
             source_type_idx,
             github_repo,
+            include_rolling,
             asset_pattern,
             direct_url,
             wayland_enabled,
@@ -473,10 +475,10 @@ async fn handle_key_event(
                 state.active_modal = ActiveModal::None;
             }
             KeyCode::Tab | KeyCode::Down => {
-                *selected_field = (*selected_field + 1) % 6;
+                *selected_field = (*selected_field + 1) % 7;
             }
             KeyCode::Up => {
-                *selected_field = if *selected_field == 0 { 5 } else { *selected_field - 1 };
+                *selected_field = if *selected_field == 0 { 6 } else { *selected_field - 1 };
             }
             KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right => {
                 if *selected_field == 0 {
@@ -485,9 +487,11 @@ async fn handle_key_event(
                     } else {
                         *source_type_idx = (*source_type_idx + 1) % 4;
                     }
-                } else if *selected_field == 3 {
-                    *wayland_enabled = !*wayland_enabled;
+                } else if *selected_field == 2 && *source_type_idx == 0 {
+                    *include_rolling = !*include_rolling;
                 } else if *selected_field == 4 {
+                    *wayland_enabled = !*wayland_enabled;
+                } else if *selected_field == 5 {
                     *sandboxed_enabled = !*sandboxed_enabled;
                 }
             }
@@ -499,12 +503,12 @@ async fn handle_key_event(
                         direct_url.pop();
                     }
                 }
-                2 => {
+                3 => {
                     if *source_type_idx == 0 {
                         asset_pattern.pop();
                     }
                 }
-                5 => {
+                6 => {
                     extra_args.pop();
                 }
                 _ => {}
@@ -517,12 +521,12 @@ async fn handle_key_event(
                         direct_url.push(c);
                     }
                 }
-                2 => {
+                3 => {
                     if *source_type_idx == 0 {
                         asset_pattern.push(c);
                     }
                 }
-                5 => {
+                6 => {
                     extra_args.push(c);
                 }
                 _ => {}
@@ -534,6 +538,7 @@ async fn handle_key_event(
                 let args_str = extra_args.clone();
                 let s_type = *source_type_idx;
                 let gh = github_repo.clone();
+                let rolling = *include_rolling;
                 let pattern = asset_pattern.clone();
                 let url = direct_url.clone();
 
@@ -558,6 +563,7 @@ async fn handle_key_event(
                                     owner: parts[0].to_string(),
                                     repo: parts[1].to_string(),
                                     asset_pattern: if pattern.trim().is_empty() { None } else { Some(pattern.trim().to_string()) },
+                                    include_rolling: rolling,
                                 };
                             }
                         }

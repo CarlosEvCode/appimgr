@@ -57,7 +57,8 @@ impl Installer {
                     UpdateSource::GithubRelease {
                         owner: parts[0].to_string(),
                         repo: parts[1].to_string(),
-                        asset_pattern: Some(format!("*{}*x86_64*.AppImage", slug)),
+                        asset_pattern: Some(format!("*{}*.AppImage", slug)),
+                        include_rolling: true,
                     }
                 } else {
                     inspect_res.update_source
@@ -102,6 +103,7 @@ impl Installer {
                     owner: parts[0].to_string(),
                     repo: parts[1].to_string(),
                     asset_pattern: None,
+                    include_rolling: true,
                 }
             } else {
                 inspect_res.update_source
@@ -113,7 +115,8 @@ impl Installer {
                     UpdateSource::GithubRelease {
                         owner: parts[0].to_string(),
                         repo: parts[1].to_string(),
-                        asset_pattern: Some(format!("*{}*x86_64*.AppImage", slug)),
+                        asset_pattern: Some(format!("*{}*.AppImage", slug)),
+                        include_rolling: true,
                     }
                 } else {
                     inspect_res.update_source
