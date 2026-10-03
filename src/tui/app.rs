@@ -46,9 +46,12 @@ pub enum ActiveModal {
     },
 }
 
+use crate::tui::theme::Theme;
+
 pub struct AppState {
     pub paths: AppPaths,
     pub registry: Registry,
+    pub theme: Theme,
     pub selected_index: usize,
     pub filter_query: String,
     pub is_filtering: bool,
@@ -62,9 +65,11 @@ pub struct AppState {
 impl AppState {
     pub fn new(paths: AppPaths) -> Result<Self> {
         let registry = RegistryStorage::load(&paths.settings.registry_path).unwrap_or_default();
+        let theme = Theme::load_omarchy_theme();
         let mut app = Self {
             paths,
             registry,
+            theme,
             selected_index: 0,
             filter_query: String::new(),
             is_filtering: false,
@@ -91,6 +96,10 @@ impl AppState {
         };
     }
 
+    pub fn reload_theme(&mut self) {
+        self.theme = Theme::load_omarchy_theme();
+    }
+
     pub fn reload_registry(&mut self) {
         if let Ok(reg) = RegistryStorage::load(&self.paths.settings.registry_path) {
             self.registry = reg;
@@ -98,6 +107,7 @@ impl AppState {
                 self.selected_index = self.filtered_apps().len() - 1;
             }
         }
+        self.reload_theme();
     }
 
     pub fn log(&mut self, msg: impl Into<String>) {

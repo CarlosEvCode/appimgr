@@ -2,7 +2,7 @@ use crate::models::UpdateSource;
 use crate::tui::app::{ActiveModal, AppState};
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
-    style::{Color, Modifier, Style},
+    style::{Modifier, Style},
     text::{Line, Span},
     widgets::{
         Block, BorderType, Borders, Clear, Gauge, List, ListItem, Paragraph, Wrap,
@@ -13,7 +13,7 @@ use ratatui::{
 pub fn draw(f: &mut Frame, state: &AppState) {
     let size = f.area();
 
-    // Outer layout: Header (3), Main Body (Min), Footer (1)
+    // Outer layout: Header (3), Main Body (Min), Activity Log (3), Footer (1)
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -31,7 +31,7 @@ pub fn draw(f: &mut Frame, state: &AppState) {
 
     // Render modal overlays if any
     match &state.active_modal {
-        ActiveModal::Help => draw_help_modal(f, size),
+        ActiveModal::Help => draw_help_modal(f, size, state),
         ActiveModal::Install {
             discovered_files,
             selected_file_index,
@@ -52,10 +52,11 @@ pub fn draw(f: &mut Frame, state: &AppState) {
                 *preview_loading,
                 preview_error.as_deref(),
                 preview_data.as_ref(),
+                state,
             );
         }
         ActiveModal::UpdateProgress { title, progress_pct, status_msg, downloaded_bytes, total_bytes, is_done, error } => {
-            draw_update_modal(f, size, title, *progress_pct, status_msg, *downloaded_bytes, *total_bytes, *is_done, error.as_deref());
+            draw_update_modal(f, size, title, *progress_pct, status_msg, *downloaded_bytes, *total_bytes, *is_done, error.as_deref(), state);
         }
         ActiveModal::Config {
             app_slug,
@@ -80,19 +81,21 @@ pub fn draw(f: &mut Frame, state: &AppState) {
                 *sandboxed_enabled,
                 extra_args,
                 *selected_field,
+                state,
             );
         }
         ActiveModal::ConfirmDelete { app_slug: _, app_name } => {
-            draw_confirm_delete_modal(f, size, app_name);
+            draw_confirm_delete_modal(f, size, app_name, state);
         }
         ActiveModal::None => {}
     }
 }
 
 fn draw_header(f: &mut Frame, area: Rect, state: &AppState) {
+    let t = &state.theme;
     let title_spans = vec![
-        Span::styled(" Omarchy AppImage Manager ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-        Span::styled("v0.1.0", Style::default().fg(Color::DarkGray)),
+        Span::styled(" Omarchy AppImage Manager ", Style::default().fg(t.accent).add_modifier(Modifier::BOLD)),
+        Span::styled("v0.1.0", Style::default().fg(t.muted)),
     ];
 
     let filter_text = if state.is_filtering {
@@ -104,15 +107,15 @@ fn draw_header(f: &mut Frame, area: Rect, state: &AppState) {
     };
 
     let right_spans = vec![
-        Span::styled(filter_text, Style::default().fg(Color::Yellow)),
-        Span::styled(" [?] Help ", Style::default().fg(Color::Magenta)),
-        Span::styled(" [q] Quit ", Style::default().fg(Color::Red)),
+        Span::styled(filter_text, Style::default().fg(t.yellow).add_modifier(Modifier::BOLD)),
+        Span::styled(" [?] Help ", Style::default().fg(t.magenta)),
+        Span::styled(" [q] Quit ", Style::default().fg(t.red)),
     ];
 
     let header_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Rgb(60, 110, 180)));
+        .border_style(Style::default().fg(t.accent));
 
     let line = Line::from(title_spans);
     let right_line = Line::from(right_spans);
@@ -135,6 +138,7 @@ fn draw_main_content(f: &mut Frame, area: Rect, state: &AppState) {
 }
 
 fn draw_app_list(f: &mut Frame, area: Rect, state: &AppState) {
+    let t = &state.theme;
     let apps = state.filtered_apps();
     let title = format!(" Installed AppImages ({}) ", apps.len());
 
@@ -144,33 +148,33 @@ fn draw_app_list(f: &mut Frame, area: Rect, state: &AppState) {
         .map(|(i, app)| {
             let is_selected = i == state.selected_index;
             let bullet = if app.update_available {
-                Span::styled(" ↑ ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
+                Span::styled(" ↑ ", Style::default().fg(t.yellow).add_modifier(Modifier::BOLD))
             } else {
-                Span::styled(" ● ", Style::default().fg(Color::Green))
+                Span::styled(" ● ", Style::default().fg(t.green))
             };
 
             let name_span = Span::styled(
                 format!("{:<16}", app.name),
                 if is_selected {
-                    Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
+                    Style::default().fg(t.accent).add_modifier(Modifier::BOLD)
                 } else {
-                    Style::default().fg(Color::White)
+                    Style::default().fg(t.foreground)
                 },
             );
 
             let ver_span = Span::styled(
                 format!("v{:<8}", app.version),
-                Style::default().fg(Color::DarkGray),
+                Style::default().fg(t.dark_fg),
             );
 
             let status_badge = if app.update_available {
                 if let Some(ref lat) = app.latest_version {
-                    Span::styled(format!(" → v{}", lat), Style::default().fg(Color::Yellow))
+                    Span::styled(format!(" → v{}", lat), Style::default().fg(t.yellow).add_modifier(Modifier::BOLD))
                 } else {
-                    Span::styled(" [Update]", Style::default().fg(Color::Yellow))
+                    Span::styled(" [Update]", Style::default().fg(t.yellow))
                 }
             } else {
-                Span::styled(" [Up to date]", Style::default().fg(Color::Rgb(90, 140, 90)))
+                Span::styled(" [Up to date]", Style::default().fg(t.green))
             };
 
             let line = Line::from(vec![bullet, name_span, ver_span, status_badge]);
@@ -179,7 +183,7 @@ fn draw_app_list(f: &mut Frame, area: Rect, state: &AppState) {
             if is_selected {
                 list_item = list_item.style(
                     Style::default()
-                        .bg(Color::Rgb(30, 40, 60))
+                        .bg(t.selection_bg)
                         .add_modifier(Modifier::BOLD),
                 );
             }
@@ -192,13 +196,14 @@ fn draw_app_list(f: &mut Frame, area: Rect, state: &AppState) {
         .title(title)
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Rgb(60, 110, 180)));
+        .border_style(Style::default().fg(t.accent));
 
     let list = List::new(items).block(block);
     f.render_widget(list, area);
 }
 
 fn draw_app_details(f: &mut Frame, area: Rect, state: &AppState) {
+    let t = &state.theme;
     let selected = state.selected_app();
 
     let (title, content) = if let Some(app) = selected {
@@ -214,88 +219,88 @@ fn draw_app_details(f: &mut Frame, area: Rect, state: &AppState) {
         let (status_style, status_text) = if app.update_available {
             let lat = app.latest_version.as_deref().unwrap_or("Newer");
             (
-                Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+                Style::default().fg(t.yellow).add_modifier(Modifier::BOLD),
                 format!("⚠ UPDATE AVAILABLE: v{} → v{} (Press [u] to Update)", app.version, lat),
             )
         } else {
             (
-                Style::default().fg(Color::Green),
+                Style::default().fg(t.green),
                 format!("✔ Up to date (v{} is the latest version)", app.version),
             )
         };
 
         let lines = vec![
             Line::from(vec![
-                Span::styled("Name:           ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-                Span::styled(&app.name, Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+                Span::styled("Name:           ", Style::default().fg(t.cyan).add_modifier(Modifier::BOLD)),
+                Span::styled(&app.name, Style::default().fg(t.bright_fg).add_modifier(Modifier::BOLD)),
             ]),
             Line::from(vec![
-                Span::styled("Version:        ", Style::default().fg(Color::Cyan)),
-                Span::styled(&app.version, Style::default().fg(Color::White)),
+                Span::styled("Version:        ", Style::default().fg(t.cyan)),
+                Span::styled(&app.version, Style::default().fg(t.foreground)),
             ]),
             Line::from(vec![
-                Span::styled("Status:         ", Style::default().fg(Color::Cyan)),
+                Span::styled("Status:         ", Style::default().fg(t.cyan)),
                 Span::styled(status_text, status_style),
             ]),
             Line::from(vec![
-                Span::styled("Size:           ", Style::default().fg(Color::Cyan)),
-                Span::styled(format!("{:.1} MB", size_mb), Style::default().fg(Color::White)),
+                Span::styled("Size:           ", Style::default().fg(t.cyan)),
+                Span::styled(format!("{:.1} MB", size_mb), Style::default().fg(t.foreground)),
             ]),
             Line::from(vec![
-                Span::styled("Update Source:  ", Style::default().fg(Color::Cyan)),
-                Span::styled(update_src_str, Style::default().fg(Color::Yellow)),
+                Span::styled("Update Source:  ", Style::default().fg(t.cyan)),
+                Span::styled(update_src_str, Style::default().fg(t.yellow)),
             ]),
             Line::from(vec![
-                Span::styled("AppImage Path:  ", Style::default().fg(Color::Cyan)),
-                Span::styled(app.appimage_path.to_string_lossy(), Style::default().fg(Color::DarkGray)),
+                Span::styled("AppImage Path:  ", Style::default().fg(t.cyan)),
+                Span::styled(app.appimage_path.to_string_lossy(), Style::default().fg(t.dark_fg)),
             ]),
             Line::from(vec![
-                Span::styled("Launcher (bin): ", Style::default().fg(Color::Cyan)),
-                Span::styled(app.wrapper_path.to_string_lossy(), Style::default().fg(Color::DarkGray)),
+                Span::styled("Launcher (bin): ", Style::default().fg(t.cyan)),
+                Span::styled(app.wrapper_path.to_string_lossy(), Style::default().fg(t.dark_fg)),
             ]),
             Line::from(vec![
-                Span::styled("Desktop Entry:  ", Style::default().fg(Color::Cyan)),
-                Span::styled(app.desktop_path.to_string_lossy(), Style::default().fg(Color::DarkGray)),
+                Span::styled("Desktop Entry:  ", Style::default().fg(t.cyan)),
+                Span::styled(app.desktop_path.to_string_lossy(), Style::default().fg(t.dark_fg)),
             ]),
             Line::from(vec![
-                Span::styled("Categories:     ", Style::default().fg(Color::Cyan)),
-                Span::styled(app.categories.join(", "), Style::default().fg(Color::White)),
+                Span::styled("Categories:     ", Style::default().fg(t.cyan)),
+                Span::styled(app.categories.join(", "), Style::default().fg(t.foreground)),
             ]),
             Line::from(vec![
-                Span::styled("Launch Flags:   ", Style::default().fg(Color::Cyan)),
+                Span::styled("Launch Flags:   ", Style::default().fg(t.cyan)),
                 Span::styled(
                     if app.exec_args.is_empty() { "None".to_string() } else { app.exec_args.join(" ") },
-                    Style::default().fg(Color::Magenta),
+                    Style::default().fg(t.magenta),
                 ),
             ]),
             Line::from(vec![
-                Span::styled("Sandboxed:      ", Style::default().fg(Color::Cyan)),
+                Span::styled("Sandboxed:      ", Style::default().fg(t.cyan)),
                 Span::styled(
                     if app.sandboxed { "Enabled (bwrap)" } else { "Disabled" },
-                    if app.sandboxed { Style::default().fg(Color::Green) } else { Style::default().fg(Color::DarkGray) },
+                    if app.sandboxed { Style::default().fg(t.green) } else { Style::default().fg(t.dark_fg) },
                 ),
             ]),
             Line::from(""),
             Line::from(vec![
-                Span::styled("─ Quick Actions ─────────────────────────", Style::default().fg(Color::Rgb(80, 80, 100))),
+                Span::styled("─ Quick Actions ─────────────────────────", Style::default().fg(t.muted)),
             ]),
             Line::from(vec![
-                Span::styled(" [Enter] ", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
-                Span::raw("Run Application       "),
-                Span::styled(" [u] ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
-                Span::raw("Check/Update App"),
+                Span::styled(" [Enter] ", Style::default().fg(t.green).add_modifier(Modifier::BOLD)),
+                Span::styled("Run Application       ", Style::default().fg(t.foreground)),
+                Span::styled(" [u] ", Style::default().fg(t.yellow).add_modifier(Modifier::BOLD)),
+                Span::styled("Check/Update App", Style::default().fg(t.foreground)),
             ]),
             Line::from(vec![
-                Span::styled(" [c]     ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-                Span::raw("Config & Sandbox      "),
-                Span::styled(" [d] ", Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD)),
-                Span::raw("Rollback (.bak)"),
+                Span::styled(" [c]     ", Style::default().fg(t.cyan).add_modifier(Modifier::BOLD)),
+                Span::styled("Config & Sandbox      ", Style::default().fg(t.foreground)),
+                Span::styled(" [d] ", Style::default().fg(t.magenta).add_modifier(Modifier::BOLD)),
+                Span::styled("Rollback (.bak)", Style::default().fg(t.foreground)),
             ]),
             Line::from(vec![
-                Span::styled(" [x]     ", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)),
-                Span::raw("Uninstall & Clean     "),
-                Span::styled(" [r] ", Style::default().fg(Color::Blue).add_modifier(Modifier::BOLD)),
-                Span::raw("Refresh State"),
+                Span::styled(" [x]     ", Style::default().fg(t.red).add_modifier(Modifier::BOLD)),
+                Span::styled("Uninstall & Clean     ", Style::default().fg(t.foreground)),
+                Span::styled(" [r] ", Style::default().fg(t.blue).add_modifier(Modifier::BOLD)),
+                Span::styled("Refresh State", Style::default().fg(t.foreground)),
             ]),
         ];
 
@@ -314,43 +319,48 @@ fn draw_app_details(f: &mut Frame, area: Rect, state: &AppState) {
         .title(title)
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Rgb(60, 110, 180)));
+        .border_style(Style::default().fg(t.accent));
 
     let paragraph = Paragraph::new(content).block(block).wrap(Wrap { trim: true });
     f.render_widget(paragraph, area);
 }
 
 fn draw_activity_log(f: &mut Frame, area: Rect, state: &AppState) {
+    let t = &state.theme;
     let block = Block::default()
         .title(" Activity Log ")
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Rgb(60, 110, 180)));
+        .border_style(Style::default().fg(t.muted));
 
     let log_lines: Vec<Line> = state
         .logs
         .iter()
         .rev()
         .take(2)
-        .map(|(msg, _)| Line::from(vec![Span::styled("» ", Style::default().fg(Color::Cyan)), Span::raw(msg)]))
+        .map(|(msg, _)| Line::from(vec![
+            Span::styled("» ", Style::default().fg(t.accent)),
+            Span::styled(msg, Style::default().fg(t.foreground)),
+        ]))
         .collect();
 
     let p = Paragraph::new(log_lines).block(block);
     f.render_widget(p, area);
 }
 
-fn draw_footer(f: &mut Frame, area: Rect, _state: &AppState) {
+fn draw_footer(f: &mut Frame, area: Rect, state: &AppState) {
+    let t = &state.theme;
     let text = Line::from(vec![
-        Span::styled(" [j/k] ", Style::default().fg(Color::Cyan)),
-        Span::raw("Navigate  • "),
-        Span::styled(" [a] ", Style::default().fg(Color::Green)),
-        Span::raw("Add New  • "),
-        Span::styled(" [U] ", Style::default().fg(Color::Yellow)),
-        Span::raw("Update All  • "),
-        Span::styled(" [/] ", Style::default().fg(Color::Magenta)),
-        Span::raw("Filter  • "),
-        Span::styled(" [q] ", Style::default().fg(Color::Red)),
-        Span::raw("Quit"),
+        Span::styled(" [j/k] ", Style::default().fg(t.cyan)),
+        Span::styled("Navigate  • ", Style::default().fg(t.dark_fg)),
+        Span::styled(" [a] ", Style::default().fg(t.green)),
+        Span::styled("Add New  • ", Style::default().fg(t.dark_fg)),
+        Span::styled(" [U] ", Style::default().fg(t.yellow)),
+        Span::styled("Update All  • ", Style::default().fg(t.dark_fg)),
+        Span::styled(" [/] ", Style::default().fg(t.magenta)),
+        Span::styled("Filter  • ", Style::default().fg(t.dark_fg)),
+        Span::styled(" [q] ", Style::default().fg(t.red)),
+        Span::styled("Quit", Style::default().fg(t.dark_fg)),
     ]);
 
     let p = Paragraph::new(text).alignment(Alignment::Center);
@@ -377,7 +387,8 @@ fn centered_rect(percent_x: u16, percent_y: u16, r: Rect) -> Rect {
         .split(popup_layout[1])[1]
 }
 
-fn draw_help_modal(f: &mut Frame, area: Rect) {
+fn draw_help_modal(f: &mut Frame, area: Rect, state: &AppState) {
+    let t = &state.theme;
     let modal_area = centered_rect(65, 60, area);
     f.render_widget(Clear, modal_area);
 
@@ -385,23 +396,23 @@ fn draw_help_modal(f: &mut Frame, area: Rect) {
         .title(" Keybindings & Shortcuts ")
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Cyan));
+        .border_style(Style::default().fg(t.accent));
 
     let content = vec![
-        Line::from(vec![Span::styled("Navigation & Selection:", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))]),
+        Line::from(vec![Span::styled("Navigation & Selection:", Style::default().fg(t.yellow).add_modifier(Modifier::BOLD))]),
         Line::from("  j / ↓       Move selection down"),
         Line::from("  k / ↑       Move selection up"),
         Line::from("  /           Fuzzy search filter"),
         Line::from("  Enter       Launch selected AppImage"),
         Line::from(""),
-        Line::from(vec![Span::styled("Management & Operations:", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))]),
+        Line::from(vec![Span::styled("Management & Operations:", Style::default().fg(t.yellow).add_modifier(Modifier::BOLD))]),
         Line::from("  a           Add / Integrate new AppImage (auto-scanner)"),
         Line::from("  u           Check & update selected application"),
         Line::from("  U           Check & update all outdated applications"),
         Line::from("  c           Configure launch arguments, Wayland & sandbox"),
         Line::from("  d           Rollback to previous version (.bak)"),
         Line::from("  x           Uninstall and clean desktop/binary links"),
-        Line::from("  r           Reload registry database"),
+        Line::from("  r           Reload registry database & theme"),
         Line::from("  Esc / q     Close dialog or quit"),
     ];
 
@@ -419,7 +430,9 @@ fn draw_install_modal(
     preview_loading: bool,
     preview_error: Option<&str>,
     preview_data: Option<&crate::models::AppImageMetadata>,
+    state: &AppState,
 ) {
+    let t = &state.theme;
     let modal_area = centered_rect(75, 75, area);
     f.render_widget(Clear, modal_area);
 
@@ -427,38 +440,38 @@ fn draw_install_modal(
         .title(" Add / Integrate AppImage ")
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Green));
+        .border_style(Style::default().fg(t.green));
 
     if let Some(meta) = preview_data {
         // Confirmation / Inspection Preview Screen
         let mut lines = vec![
             Line::from(vec![
-                Span::styled("✔ AppImage Inspected & Ready for Integration:", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
+                Span::styled("✔ AppImage Inspected & Ready for Integration:", Style::default().fg(t.green).add_modifier(Modifier::BOLD)),
             ]),
             Line::from(""),
             Line::from(vec![
-                Span::styled("  • Application Name: ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)),
-                Span::styled(&meta.name, Style::default().fg(Color::White).add_modifier(Modifier::BOLD)),
+                Span::styled("  • Application Name: ", Style::default().fg(t.cyan).add_modifier(Modifier::BOLD)),
+                Span::styled(&meta.name, Style::default().fg(t.bright_fg).add_modifier(Modifier::BOLD)),
             ]),
             Line::from(vec![
-                Span::styled("  • Version:          ", Style::default().fg(Color::Cyan)),
-                Span::styled(meta.version.as_deref().unwrap_or("1.0.0"), Style::default().fg(Color::Green)),
+                Span::styled("  • Version:          ", Style::default().fg(t.cyan)),
+                Span::styled(meta.version.as_deref().unwrap_or("1.0.0"), Style::default().fg(t.green)),
             ]),
             Line::from(vec![
-                Span::styled("  • Slug Identifier:  ", Style::default().fg(Color::Cyan)),
-                Span::styled(&meta.slug, Style::default().fg(Color::Yellow)),
+                Span::styled("  • Slug Identifier:  ", Style::default().fg(t.cyan)),
+                Span::styled(&meta.slug, Style::default().fg(t.yellow)),
             ]),
             Line::from(vec![
-                Span::styled("  • Categories:       ", Style::default().fg(Color::Cyan)),
-                Span::styled(meta.categories.join(", "), Style::default().fg(Color::White)),
+                Span::styled("  • Categories:       ", Style::default().fg(t.cyan)),
+                Span::styled(meta.categories.join(", "), Style::default().fg(t.foreground)),
             ]),
             Line::from(vec![
-                Span::styled("  • Update Stream:    ", Style::default().fg(Color::Cyan)),
-                Span::styled(format!("{:?}", meta.update_source), Style::default().fg(Color::Yellow)),
+                Span::styled("  • Update Stream:    ", Style::default().fg(t.cyan)),
+                Span::styled(format!("{:?}", meta.update_source), Style::default().fg(t.yellow)),
             ]),
             Line::from(""),
             Line::from(vec![
-                Span::styled("Integration actions:", Style::default().fg(Color::Rgb(150, 150, 180))),
+                Span::styled("Integration actions:", Style::default().fg(t.muted)),
             ]),
             Line::from(format!("  1. Move AppImage into ~/Applications/{}/ (no leftover duplicates)", meta.slug)),
             Line::from(format!("  2. Generate executable wrapper in ~/.local/bin/{}", meta.slug)),
@@ -466,16 +479,16 @@ fn draw_install_modal(
             Line::from("  4. If previous version existed, archive it safely as .bak for rollback"),
             Line::from(""),
             Line::from(vec![
-                Span::styled(" [Enter] ", Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)),
-                Span::raw("Confirm & Integrate into System    "),
-                Span::styled(" [Esc / Backspace] ", Style::default().fg(Color::Red)),
-                Span::raw("Back to list"),
+                Span::styled(" [Enter] ", Style::default().fg(t.green).add_modifier(Modifier::BOLD)),
+                Span::styled("Confirm & Integrate into System    ", Style::default().fg(t.foreground)),
+                Span::styled(" [Esc / Backspace] ", Style::default().fg(t.red)),
+                Span::styled("Back to list", Style::default().fg(t.foreground)),
             ]),
         ];
 
         if let Some(err) = preview_error {
             lines.insert(2, Line::from(vec![
-                Span::styled(format!("❌ Error: {}", err), Style::default().fg(Color::Red)),
+                Span::styled(format!("❌ Error: {}", err), Style::default().fg(t.red)),
             ]));
         }
 
@@ -502,7 +515,7 @@ fn draw_install_modal(
     let subtitle = Line::from(vec![
         Span::styled(
             format!("Auto-detected {} AppImage(s) on your system:", discovered_files.len()),
-            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
         ),
     ]);
     f.render_widget(Paragraph::new(subtitle), inner_chunks[0]);
@@ -510,7 +523,7 @@ fn draw_install_modal(
     // List of Discovered AppImages
     let items: Vec<ListItem> = if discovered_files.is_empty() {
         vec![ListItem::new(Line::from(vec![
-            Span::styled("  No AppImages found in ~/Downloads, ~/Applications, ~/Desktop, /tmp.", Style::default().fg(Color::DarkGray)),
+            Span::styled("  No AppImages found in ~/Downloads, ~/Applications, ~/Desktop, /tmp.", Style::default().fg(t.muted)),
         ]))]
     } else {
         discovered_files
@@ -521,35 +534,35 @@ fn draw_install_modal(
                 let size_mb = item.size_bytes as f64 / 1_048_576.0;
 
                 let icon = if item.is_upgrade {
-                    Span::styled("  ▲ ", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
+                    Span::styled("  ▲ ", Style::default().fg(t.yellow).add_modifier(Modifier::BOLD))
                 } else if item.is_installed {
-                    Span::styled("  ● ", Style::default().fg(Color::Green))
+                    Span::styled("  ● ", Style::default().fg(t.green))
                 } else {
-                    Span::styled("  ✦ ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))
+                    Span::styled("  ✦ ", Style::default().fg(t.accent).add_modifier(Modifier::BOLD))
                 };
 
                 let name_span = Span::styled(
                     format!("{:<28}", item.filename),
                     if is_selected {
-                        Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)
+                        Style::default().fg(t.accent).add_modifier(Modifier::BOLD)
                     } else {
-                        Style::default().fg(Color::White)
+                        Style::default().fg(t.foreground)
                     },
                 );
 
                 let size_span = Span::styled(
                     format!("{:>7.1} MB ", size_mb),
-                    Style::default().fg(Color::DarkGray),
+                    Style::default().fg(t.dark_fg),
                 );
 
                 let status_style = if item.is_upgrade {
-                    Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)
+                    Style::default().fg(t.yellow).add_modifier(Modifier::BOLD)
                 } else if item.is_installed {
-                    Style::default().fg(Color::Rgb(80, 140, 80))
+                    Style::default().fg(t.green)
                 } else if item.status_label.contains("Latest") {
-                    Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)
+                    Style::default().fg(t.green).add_modifier(Modifier::BOLD)
                 } else {
-                    Style::default().fg(Color::Cyan)
+                    Style::default().fg(t.cyan)
                 };
 
                 let status_badge = Span::styled(
@@ -562,7 +575,7 @@ fn draw_install_modal(
                 if is_selected {
                     li = li.style(
                         Style::default()
-                            .bg(Color::Rgb(30, 45, 70))
+                            .bg(t.selection_bg)
                             .add_modifier(Modifier::BOLD),
                     );
                 }
@@ -575,9 +588,9 @@ fn draw_install_modal(
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(if !is_manual_mode {
-            Style::default().fg(Color::Cyan)
+            Style::default().fg(t.accent)
         } else {
-            Style::default().fg(Color::DarkGray)
+            Style::default().fg(t.muted)
         });
 
     let list_widget = List::new(items).block(list_block);
@@ -595,29 +608,29 @@ fn draw_install_modal(
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(if is_manual_mode {
-            Style::default().fg(Color::Yellow)
+            Style::default().fg(t.yellow)
         } else {
-            Style::default().fg(Color::DarkGray)
+            Style::default().fg(t.muted)
         });
 
     let cursor = if is_manual_mode { "_" } else { "" };
     let input_text = Line::from(vec![
-        Span::styled(format!(" > {}{}", search_or_manual_path, cursor), Style::default().fg(Color::Yellow)),
+        Span::styled(format!(" > {}{}", search_or_manual_path, cursor), Style::default().fg(t.yellow)),
     ]);
     f.render_widget(Paragraph::new(input_text).block(input_block), inner_chunks[2]);
 
     // Footer actions
     let footer = if preview_loading {
-        Line::from(vec![Span::styled("⏳ Inspecting ELF and extracting metadata...", Style::default().fg(Color::Yellow))])
+        Line::from(vec![Span::styled("⏳ Inspecting ELF and extracting metadata...", Style::default().fg(t.yellow))])
     } else if let Some(err) = preview_error {
-        Line::from(vec![Span::styled(format!("❌ Error: {}", err), Style::default().fg(Color::Red))])
+        Line::from(vec![Span::styled(format!("❌ Error: {}", err), Style::default().fg(t.red))])
     } else if is_manual_mode {
         Line::from(vec![
-            Span::styled("[Enter] Confirm Path  •  [Tab / Esc] Back to List", Style::default().fg(Color::DarkGray)),
+            Span::styled("[Enter] Confirm Path  •  [Tab / Esc] Back to List", Style::default().fg(t.dark_fg)),
         ])
     } else {
         Line::from(vec![
-            Span::styled("[j/k / ↑/↓] Select  •  [Enter] Inspect & Add  •  [m] Type Path  •  [Esc] Cancel", Style::default().fg(Color::DarkGray)),
+            Span::styled("[j/k / ↑/↓] Select  •  [Enter] Inspect & Add  •  [m] Type Path  •  [Esc] Cancel", Style::default().fg(t.dark_fg)),
         ])
     };
     f.render_widget(Paragraph::new(footer).alignment(Alignment::Center), inner_chunks[3]);
@@ -633,7 +646,9 @@ fn draw_update_modal(
     total_bytes: u64,
     is_done: bool,
     error: Option<&str>,
+    state: &AppState,
 ) {
+    let t = &state.theme;
     let modal_area = centered_rect(60, 40, area);
     f.render_widget(Clear, modal_area);
 
@@ -641,7 +656,7 @@ fn draw_update_modal(
         .title(format!(" {} ", title))
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Yellow));
+        .border_style(Style::default().fg(t.yellow));
 
     let layout = Layout::default()
         .direction(Direction::Vertical)
@@ -657,15 +672,15 @@ fn draw_update_modal(
     f.render_widget(block, modal_area);
 
     let status_line = if let Some(err) = error {
-        Line::from(vec![Span::styled(format!("Error: {}", err), Style::default().fg(Color::Red))])
+        Line::from(vec![Span::styled(format!("Error: {}", err), Style::default().fg(t.red))])
     } else {
-        Line::from(vec![Span::styled(status_msg, Style::default().fg(Color::White))])
+        Line::from(vec![Span::styled(status_msg, Style::default().fg(t.bright_fg))])
     };
     f.render_widget(Paragraph::new(status_line), layout[0]);
 
     let gauge = Gauge::default()
-        .block(Block::default().borders(Borders::ALL).border_type(BorderType::Rounded))
-        .gauge_style(Style::default().fg(Color::Green).bg(Color::DarkGray))
+        .block(Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(Style::default().fg(t.muted)))
+        .gauge_style(Style::default().fg(t.green).bg(t.selection_bg))
         .percent(progress_pct.min(100));
     f.render_widget(gauge, layout[1]);
 
@@ -675,12 +690,12 @@ fn draw_update_modal(
         total_bytes as f64 / 1_048_576.0,
         if is_done { "Finished" } else { "In Progress" }
     );
-    f.render_widget(Paragraph::new(stats_str).alignment(Alignment::Center), layout[2]);
+    f.render_widget(Paragraph::new(stats_str).style(Style::default().fg(t.foreground)).alignment(Alignment::Center), layout[2]);
 
     let footer = if is_done || error.is_some() {
-        Line::from(vec![Span::styled("Press [Enter] or [Esc] to Close", Style::default().fg(Color::Cyan))])
+        Line::from(vec![Span::styled("Press [Enter] or [Esc] to Close", Style::default().fg(t.accent).add_modifier(Modifier::BOLD))])
     } else {
-        Line::from(vec![Span::styled("Downloading update chunks...", Style::default().fg(Color::DarkGray))])
+        Line::from(vec![Span::styled("Downloading update chunks...", Style::default().fg(t.dark_fg))])
     };
     f.render_widget(Paragraph::new(footer).alignment(Alignment::Center), layout[3]);
 }
@@ -697,7 +712,9 @@ fn draw_config_modal(
     sandboxed_enabled: bool,
     extra_args: &str,
     selected_field: usize,
+    state: &AppState,
 ) {
+    let t = &state.theme;
     let modal_area = centered_rect(75, 78, area);
     f.render_widget(Clear, modal_area);
 
@@ -705,7 +722,7 @@ fn draw_config_modal(
         .title(format!(" Configure: {} ", app_slug))
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Cyan));
+        .border_style(Style::default().fg(t.accent));
 
     let source_types = [
         "GitHub Releases API (Fallback)",
@@ -718,20 +735,20 @@ fn draw_config_modal(
 
     let sel = |field: usize| -> Style {
         if selected_field == field {
-            Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)
+            Style::default().fg(t.yellow).add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(Color::White)
+            Style::default().fg(t.foreground)
         }
     };
 
     let mut lines = vec![
         Line::from(vec![
-            Span::styled("─ Update Source Configuration ───────────────────────────────", Style::default().fg(Color::Rgb(90, 130, 180))),
+            Span::styled("─ Update Source Configuration ───────────────────────────────", Style::default().fg(t.muted)),
         ]),
         Line::from(vec![
             Span::styled("  Update Mode:          ", sel(0)),
-            Span::styled(format!("◄ {} ►", current_source_name), if selected_field == 0 { Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD) } else { Style::default().fg(Color::Cyan) }),
-            Span::styled(" (Space / ◄ / ► to change)", Style::default().fg(Color::DarkGray)),
+            Span::styled(format!("◄ {} ►", current_source_name), if selected_field == 0 { Style::default().fg(t.yellow).add_modifier(Modifier::BOLD) } else { Style::default().fg(t.accent) }),
+            Span::styled(" (Space / ◄ / ► to change)", Style::default().fg(t.dark_fg)),
         ]),
     ];
 
@@ -739,33 +756,33 @@ fn draw_config_modal(
         // GitHub Releases
         lines.push(Line::from(vec![
             Span::styled("  GitHub Repo:          ", sel(1)),
-            Span::styled(if github_repo.is_empty() { "owner/repo (e.g. stenzek/duckstation)" } else { github_repo }, if github_repo.is_empty() { Style::default().fg(Color::DarkGray) } else { Style::default().fg(Color::Yellow) }),
-            if selected_field == 1 { Span::styled("_", Style::default().fg(Color::Yellow)) } else { Span::raw("") },
+            Span::styled(if github_repo.is_empty() { "owner/repo (e.g. stenzek/duckstation)" } else { github_repo }, if github_repo.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
+            if selected_field == 1 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
         ]));
         lines.push(Line::from(vec![
             Span::styled("  Asset Name Pattern:   ", sel(2)),
-            Span::styled(if asset_pattern.is_empty() { "Exact filename or glob (e.g. DuckStation-x64.AppImage or *.AppImage)" } else { asset_pattern }, if asset_pattern.is_empty() { Style::default().fg(Color::DarkGray) } else { Style::default().fg(Color::Yellow) }),
-            if selected_field == 2 { Span::styled("_", Style::default().fg(Color::Yellow)) } else { Span::raw("") },
+            Span::styled(if asset_pattern.is_empty() { "Exact filename or glob (e.g. DuckStation-x64.AppImage or *.AppImage)" } else { asset_pattern }, if asset_pattern.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
+            if selected_field == 2 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
         ]));
         lines.push(Line::from(vec![
-            Span::styled("    ℹ Tip: Use exact name (no asterisk) for fixed names, or *version*.AppImage for tagged files.", Style::default().fg(Color::DarkGray)),
+            Span::styled("    ℹ Tip: Use exact name (no asterisk) for fixed names, or *version*.AppImage for tagged files.", Style::default().fg(t.dark_fg)),
         ]));
     } else if source_type_idx == 1 {
         // Direct URL
         lines.push(Line::from(vec![
             Span::styled("  Direct Download URL:  ", sel(1)),
-            Span::styled(if direct_url.is_empty() { "https://domain.com/app.AppImage(.zsync)" } else { direct_url }, if direct_url.is_empty() { Style::default().fg(Color::DarkGray) } else { Style::default().fg(Color::Yellow) }),
-            if selected_field == 1 { Span::styled("_", Style::default().fg(Color::Yellow)) } else { Span::raw("") },
+            Span::styled(if direct_url.is_empty() { "https://domain.com/app.AppImage(.zsync)" } else { direct_url }, if direct_url.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
+            if selected_field == 1 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
         ]));
     } else {
         lines.push(Line::from(vec![
-            Span::styled("    ℹ Uses embedded AppImage update information if present, or manual additions.", Style::default().fg(Color::DarkGray)),
+            Span::styled("    ℹ Uses embedded AppImage update information if present, or manual additions.", Style::default().fg(t.dark_fg)),
         ]));
     }
 
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
-        Span::styled("─ Runtime Flags & Security Sandboxing ──────────────────────", Style::default().fg(Color::Rgb(90, 130, 180))),
+        Span::styled("─ Runtime Flags & Security Sandboxing ──────────────────────", Style::default().fg(t.muted)),
     ]));
 
     lines.push(Line::from(vec![
@@ -776,20 +793,21 @@ fn draw_config_modal(
     ]));
     lines.push(Line::from(vec![
         Span::styled("  Extra Launch Arguments: ", sel(5)),
-        Span::styled(if extra_args.is_empty() { "(none)" } else { extra_args }, if extra_args.is_empty() { Style::default().fg(Color::DarkGray) } else { Style::default().fg(Color::Cyan) }),
-        if selected_field == 5 { Span::styled("_", Style::default().fg(Color::Yellow)) } else { Span::raw("") },
+        Span::styled(if extra_args.is_empty() { "(none)" } else { extra_args }, if extra_args.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.magenta) }),
+        if selected_field == 5 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
     ]));
 
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
-        Span::styled("[Tab / ↓ / ↑] Switch Field  •  [Space / ◄ / ►] Cycle / Toggle  •  [Enter] Save  •  [Esc] Cancel", Style::default().fg(Color::DarkGray)),
+        Span::styled("[Tab / ↓ / ↑] Switch Field  •  [Space / ◄ / ►] Cycle / Toggle  •  [Enter] Save  •  [Esc] Cancel", Style::default().fg(t.dark_fg)),
     ]));
 
     let p = Paragraph::new(lines).block(block).wrap(Wrap { trim: true });
     f.render_widget(p, modal_area);
 }
 
-fn draw_confirm_delete_modal(f: &mut Frame, area: Rect, app_name: &str) {
+fn draw_confirm_delete_modal(f: &mut Frame, area: Rect, app_name: &str, state: &AppState) {
+    let t = &state.theme;
     let modal_area = centered_rect(50, 30, area);
     f.render_widget(Clear, modal_area);
 
@@ -797,17 +815,17 @@ fn draw_confirm_delete_modal(f: &mut Frame, area: Rect, app_name: &str) {
         .title(" Confirm Uninstallation ")
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(Color::Red));
+        .border_style(Style::default().fg(t.red));
 
     let lines = vec![
-        Line::from(format!("Are you sure you want to uninstall '{}'?", app_name)),
-        Line::from("This will remove the AppImage, binary wrapper, icon, and desktop entry."),
+        Line::from(Span::styled(format!("Are you sure you want to uninstall '{}'?", app_name), Style::default().fg(t.bright_fg))),
+        Line::from(Span::styled("This will remove the AppImage, binary wrapper, icon, and desktop entry.", Style::default().fg(t.dark_fg))),
         Line::from(""),
         Line::from(vec![
-            Span::styled(" [y / Enter] ", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)),
-            Span::raw("Confirm Uninstall    "),
-            Span::styled(" [n / Esc] ", Style::default().fg(Color::Green)),
-            Span::raw("Cancel"),
+            Span::styled(" [y / Enter] ", Style::default().fg(t.red).add_modifier(Modifier::BOLD)),
+            Span::styled("Confirm Uninstall    ", Style::default().fg(t.foreground)),
+            Span::styled(" [n / Esc] ", Style::default().fg(t.green)),
+            Span::styled("Cancel", Style::default().fg(t.foreground)),
         ]),
     ];
 
