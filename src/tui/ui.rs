@@ -706,7 +706,7 @@ fn draw_config_modal(
     state: &AppState,
 ) {
     let t = &state.theme;
-    let modal_area = centered_rect(70, 68, area);
+    let modal_area = centered_rect(64, 52, area);
     f.render_widget(Clear, modal_area);
 
     let block = Block::default()
@@ -739,7 +739,6 @@ fn draw_config_modal(
         Line::from(vec![
             Span::styled("  Update Mode:        ", sel(0)),
             Span::styled(format!("◄ {} ►", current_source_name), if selected_field == 0 { Style::default().fg(t.yellow).add_modifier(Modifier::BOLD) } else { Style::default().fg(t.accent) }),
-            Span::styled(" (Space / ◄ / ► to change)", Style::default().fg(t.dark_fg)),
         ]),
     ];
 
@@ -749,24 +748,23 @@ fn draw_config_modal(
         // GitHub Releases
         lines.push(Line::from(vec![
             Span::styled("  GitHub Repo:        ", sel(1)),
-            Span::styled(if github_repo.is_empty() { "owner/repo (e.g. stenzek/duckstation)" } else { github_repo }, if github_repo.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
+            Span::styled(if github_repo.is_empty() { "owner/repo" } else { github_repo }, if github_repo.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
             if selected_field == 1 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
         ]));
 
         let channel_name = if include_rolling {
-            "◄ Rolling / Nightly Releases (Latest) ►"
+            "◄ Rolling / Nightly (Latest) ►"
         } else {
-            "◄ Stable Tagged Releases Only ►"
+            "◄ Stable Tagged Releases ►"
         };
         lines.push(Line::from(vec![
             Span::styled("  Release Channel:    ", sel(2)),
             Span::styled(channel_name, if selected_field == 2 { Style::default().fg(t.yellow).add_modifier(Modifier::BOLD) } else { Style::default().fg(t.cyan) }),
-            Span::styled(" (Space / ◄ / ► to toggle)", Style::default().fg(t.dark_fg)),
         ]));
 
         lines.push(Line::from(vec![
             Span::styled("  Asset Pattern:      ", sel(3)),
-            Span::styled(if asset_pattern.is_empty() { "Auto-detect (e.g. *x86_64*.AppImage)" } else { asset_pattern }, if asset_pattern.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
+            Span::styled(if asset_pattern.is_empty() { "Auto-detect (*x86_64*.AppImage)" } else { asset_pattern }, if asset_pattern.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
             if selected_field == 3 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
         ]));
 
