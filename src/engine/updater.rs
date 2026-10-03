@@ -42,7 +42,7 @@ impl UpdateEngine {
 
         match &entry.update_source {
             UpdateSource::GithubZsync { owner, repo, tag, zsync_asset } => {
-                let (release, fallback_ver) = Self::fetch_best_github_release(owner, repo, Some(tag), Some(zsync_asset), true).await?;
+                let (release, fallback_ver) = Self::fetch_best_github_release(owner, repo, Some(tag), Some(zsync_asset), crate::models::ReleaseChannel::Rolling).await?;
                 
                 let (best_appimage, best_zsync) = Self::find_best_appimage_asset(
                     &release.assets,
@@ -71,8 +71,8 @@ impl UpdateEngine {
                     zsync_url: best_zsync.map(|a| a.browser_download_url.clone()),
                 })
             }
-            UpdateSource::GithubRelease { owner, repo, asset_pattern, include_rolling } => {
-                let (release, fallback_ver) = Self::fetch_best_github_release(owner, repo, None, asset_pattern.as_deref(), *include_rolling).await?;
+            UpdateSource::GithubRelease { owner, repo, asset_pattern, channel } => {
+                let (release, fallback_ver) = Self::fetch_best_github_release(owner, repo, None, asset_pattern.as_deref(), *channel).await?;
                 
                 let (best_appimage, best_zsync) = Self::find_best_appimage_asset(
                     &release.assets,
@@ -275,7 +275,7 @@ impl UpdateEngine {
         repo: &str,
         preferred_tag: Option<&str>,
         asset_pattern: Option<&str>,
-        include_rolling: bool,
+        channel: crate::models::ReleaseChannel,
     ) -> Result<(GithubRelease, Option<String>)> {
         let client = reqwest::Client::builder()
             .user_agent("omarchy-appimage/0.1.0")
@@ -313,28 +313,67 @@ impl UpdateEngine {
             return Err(anyhow!("No releases found for {}/{}", owner, repo));
         }
 
-        let filtered_releases: Vec<&GithubRelease> = if include_rolling {
-            releases.iter().collect()
-        } else {
-            let stable: Vec<&GithubRelease> = releases
-                .iter()
-                .filter(|r| {
-                    if r.prerelease {
-                        return false;
-                    }
-                    let t = r.tag_name.to_lowercase();
-                    if t == "latest" || t == "continuous" || t == "preview" || t == "rolling" {
-                        return false;
-                    }
-                    let norm = Self::normalize_version(&r.tag_name);
-                    !norm.is_empty() && norm.chars().any(|c| c.is_ascii_digit())
-                })
-                .collect();
+        let filtered_releases: Vec<&GithubRelease> = match channel {
+            crate::models::ReleaseChannel::Stable => {
+                let stable: Vec<&GithubRelease> = releases
+                    .iter()
+                    .filter(|r| {
+                        if r.prerelease {
+                            return false;
+                        }
+                        let t = r.tag_name.to_lowercase();
+                        if t == "latest" || t == "continuous" || t == "preview" || t == "rolling" || t == "nightly" || t == "master" || t == "dev" {
+                            return false;
+                        }
+                        if t.contains("-rc") || t.contains("-beta") || t.contains("-alpha") || t.contains("-preview") || t.contains("-nightly") {
+                            return false;
+                        }
+                        let norm = Self::normalize_version(&r.tag_name);
+                        !norm.is_empty() && norm.chars().any(|c| c.is_ascii_digit())
+                    })
+                    .collect();
 
-            if stable.is_empty() {
+                if stable.is_empty() {
+                    releases.iter().collect()
+                } else {
+                    stable
+                }
+            }
+            crate::models::ReleaseChannel::PreRelease => {
+                let prereleases: Vec<&GithubRelease> = releases
+                    .iter()
+                    .filter(|r| {
+                        if r.prerelease {
+                            return true;
+                        }
+                        let t = r.tag_name.to_lowercase();
+                        t.contains("-rc") || t.contains("-beta") || t.contains("-alpha") || t.contains("-preview") || t.contains("v2.")
+                    })
+                    .collect();
+
+                if prereleases.is_empty() {
+                    releases.iter().collect()
+                } else {
+                    prereleases
+                }
+            }
+            crate::models::ReleaseChannel::Rolling => {
+                let rolling: Vec<&GithubRelease> = releases
+                    .iter()
+                    .filter(|r| {
+                        let t = r.tag_name.to_lowercase();
+                        t == "latest" || t == "continuous" || t == "rolling" || t == "nightly" || t == "master" || t.contains("rolling") || t.contains("nightly")
+                    })
+                    .collect();
+
+                if rolling.is_empty() {
+                    releases.iter().collect()
+                } else {
+                    rolling
+                }
+            }
+            crate::models::ReleaseChannel::Any => {
                 releases.iter().collect()
-            } else {
-                stable
             }
         };
 
@@ -376,8 +415,8 @@ impl UpdateEngine {
         // Discover fallback version if release tag is generic (latest, rolling, continuous)
         let mut fallback_version = None;
         let norm_tag = Self::normalize_version(&release.tag_name);
-        if norm_tag.is_empty() || release.tag_name == "latest" || release.tag_name == "continuous" || release.tag_name == "rolling" || release.tag_name == "preview" {
-            if include_rolling {
+        if norm_tag.is_empty() || release.tag_name == "latest" || release.tag_name == "continuous" || release.tag_name == "rolling" || release.tag_name == "preview" || release.tag_name == "nightly" {
+            if channel == crate::models::ReleaseChannel::Rolling || channel == crate::models::ReleaseChannel::Any {
                 if let Some(ref pub_at) = release.published_at {
                     if pub_at.len() >= 10 {
                         let date_str = pub_at[0..10].replace('-', ".");
@@ -390,7 +429,7 @@ impl UpdateEngine {
                 // Check other releases in repo for the most recent versioned release tag
                 for r in &releases {
                     let v = Self::normalize_version(&r.tag_name);
-                    if !v.is_empty() && v != "latest" && v != "continuous" && v != "rolling" && v != "preview" && v.chars().any(|c| c.is_ascii_digit()) {
+                    if !v.is_empty() && v != "latest" && v != "continuous" && v != "rolling" && v != "preview" && v != "nightly" && v.chars().any(|c| c.is_ascii_digit()) {
                         fallback_version = Some(v);
                         break;
                     }
@@ -552,7 +591,7 @@ mod tests {
                 owner: "stenzek".to_string(),
                 repo: "duckstation".to_string(),
                 asset_pattern: Some("*duckstation*x86_64*.AppImage".to_string()),
-                include_rolling: true,
+                channel: crate::models::ReleaseChannel::Rolling,
             },
             appimage_path: PathBuf::from("/tmp/duckstation.AppImage"),
             backup_path: None,
@@ -579,11 +618,43 @@ mod tests {
             owner: "stenzek".to_string(),
             repo: "duckstation".to_string(),
             asset_pattern: Some("*duckstation*.AppImage".to_string()),
-            include_rolling: false,
+            channel: crate::models::ReleaseChannel::Stable,
         };
         let res_stable = UpdateEngine::check_update(&entry).await.unwrap();
         println!("DuckStation stable check result: {:?}", res_stable);
         assert!(res_stable.update_available);
         assert_eq!(res_stable.latest_version, "0.1-11894");
+
+        // 3. Test PCSX2 with PreRelease channel
+        let pcsx2_entry = AppEntry {
+            slug: "pcsx2".to_string(),
+            name: "PCSX2".to_string(),
+            version: "2.0.0".to_string(),
+            latest_version: None,
+            update_available: false,
+            update_source: UpdateSource::GithubRelease {
+                owner: "PCSX2".to_string(),
+                repo: "pcsx2".to_string(),
+                asset_pattern: Some("*pcsx2*x64*.AppImage".to_string()),
+                channel: crate::models::ReleaseChannel::PreRelease,
+            },
+            appimage_path: PathBuf::from("/tmp/pcsx2.AppImage"),
+            backup_path: None,
+            wrapper_path: PathBuf::from("/tmp/pcsx2"),
+            desktop_path: PathBuf::from("/tmp/pcsx2.desktop"),
+            icon_path: None,
+            categories: vec![],
+            exec_args: vec![],
+            env_vars: vec![],
+            sandboxed: false,
+            bwrap_profile: None,
+            installed_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+            size_bytes: 1000,
+        };
+        let res_pcsx2 = UpdateEngine::check_update(&pcsx2_entry).await.unwrap();
+        println!("PCSX2 pre-release check result: {:?}", res_pcsx2);
+        assert!(res_pcsx2.update_available);
+        assert!(res_pcsx2.latest_version.starts_with("2."));
     }
 }

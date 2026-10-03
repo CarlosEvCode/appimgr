@@ -9,6 +9,48 @@ pub enum AppImageType {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ReleaseChannel {
+    #[default]
+    Stable,
+    #[serde(alias = "prerelease", alias = "pre_release")]
+    PreRelease,
+    #[serde(alias = "rolling", alias = "nightly")]
+    Rolling,
+    #[serde(alias = "any", alias = "all")]
+    Any,
+}
+
+impl ReleaseChannel {
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            ReleaseChannel::Stable => "◄ Stable Releases ►",
+            ReleaseChannel::PreRelease => "◄ Pre-Releases & Betas (e.g. PCSX2, RC) ►",
+            ReleaseChannel::Rolling => "◄ Rolling / Nightly (e.g. DuckStation, Master) ►",
+            ReleaseChannel::Any => "◄ Any / All Channels (Latest Published) ►",
+        }
+    }
+
+    pub fn next(&self) -> Self {
+        match self {
+            ReleaseChannel::Stable => ReleaseChannel::PreRelease,
+            ReleaseChannel::PreRelease => ReleaseChannel::Rolling,
+            ReleaseChannel::Rolling => ReleaseChannel::Any,
+            ReleaseChannel::Any => ReleaseChannel::Stable,
+        }
+    }
+
+    pub fn prev(&self) -> Self {
+        match self {
+            ReleaseChannel::Stable => ReleaseChannel::Any,
+            ReleaseChannel::PreRelease => ReleaseChannel::Stable,
+            ReleaseChannel::Rolling => ReleaseChannel::PreRelease,
+            ReleaseChannel::Any => ReleaseChannel::Rolling,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum UpdateSource {
@@ -28,14 +70,10 @@ pub enum UpdateSource {
         owner: String,
         repo: String,
         asset_pattern: Option<String>,
-        #[serde(default = "default_true")]
-        include_rolling: bool,
+        #[serde(default)]
+        channel: ReleaseChannel,
     },
     None,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

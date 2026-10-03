@@ -33,7 +33,7 @@ pub enum ActiveModal {
         app_slug: String,
         source_type_idx: usize, // 0: GitHub Release, 1: Direct URL, 2: Embedded / Default, 3: None (Manual)
         github_repo: String,
-        include_rolling: bool,
+        channel: crate::models::ReleaseChannel,
         asset_pattern: String,
         direct_url: String,
         extra_args: String,

@@ -92,6 +92,7 @@ pub async fn run_tui(paths: AppPaths) -> anyhow::Result<()> {
                             log_msg = Some(format!("Update found for {}: v{} -> v{}", app.name, app.version, latest_version));
                         }
                     }
+                    let _ = RegistryStorage::save(&state.paths.settings.registry_path, &state.registry);
                     if let Some(msg) = log_msg {
                         state.log(msg);
                     }
@@ -246,18 +247,18 @@ async fn handle_key_event(
                 if let Some(app) = state.selected_app() {
                     let args = app.exec_args.join(" ");
 
-                    let (source_type_idx, github_repo, include_rolling, asset_pattern, direct_url) = match &app.update_source {
-                        UpdateSource::GithubRelease { owner, repo, asset_pattern, include_rolling } => {
-                            (0, format!("{}/{}", owner, repo), *include_rolling, asset_pattern.clone().unwrap_or_default(), String::new())
+                    let (source_type_idx, github_repo, channel, asset_pattern, direct_url) = match &app.update_source {
+                        UpdateSource::GithubRelease { owner, repo, asset_pattern, channel } => {
+                            (0, format!("{}/{}", owner, repo), *channel, asset_pattern.clone().unwrap_or_default(), String::new())
                         }
                         UpdateSource::Zsync { url } | UpdateSource::Url { url } => {
-                            (1, String::new(), false, String::new(), url.clone())
+                            (1, String::new(), crate::models::ReleaseChannel::Stable, String::new(), url.clone())
                         }
                         UpdateSource::GithubZsync { owner, repo, zsync_asset, .. } => {
-                            (0, format!("{}/{}", owner, repo), true, zsync_asset.clone(), String::new())
+                            (0, format!("{}/{}", owner, repo), crate::models::ReleaseChannel::Rolling, zsync_asset.clone(), String::new())
                         }
                         UpdateSource::None => {
-                            (3, String::new(), false, String::new(), String::new())
+                            (3, String::new(), crate::models::ReleaseChannel::Stable, String::new(), String::new())
                         }
                     };
 
@@ -265,7 +266,7 @@ async fn handle_key_event(
                         app_slug: app.slug.clone(),
                         source_type_idx,
                         github_repo,
-                        include_rolling,
+                        channel,
                         asset_pattern,
                         direct_url,
                         extra_args: args,
@@ -460,7 +461,7 @@ async fn handle_key_event(
             app_slug,
             source_type_idx,
             github_repo,
-            include_rolling,
+            channel,
             asset_pattern,
             direct_url,
             extra_args,
@@ -485,7 +486,11 @@ async fn handle_key_event(
                         *source_type_idx = (*source_type_idx + 1) % 4;
                     }
                 } else if *selected_field == 2 && *source_type_idx == 0 {
-                    *include_rolling = !*include_rolling;
+                    if code == KeyCode::Left {
+                        *channel = channel.prev();
+                    } else {
+                        *channel = channel.next();
+                    }
                 }
             }
             KeyCode::Backspace => match *selected_field {
@@ -533,9 +538,11 @@ async fn handle_key_event(
                 let args_str = extra_args.clone();
                 let s_type = *source_type_idx;
                 let gh = github_repo.clone();
-                let rolling = *include_rolling;
+                let chan = *channel;
                 let pattern = asset_pattern.clone();
                 let url = direct_url.clone();
+
+                let mut updated_entry = None;
 
                 if let Some(entry) = state.registry.find_by_slug_mut(&slug) {
                     entry.exec_args = args_str.split_whitespace().map(|s| s.to_string()).collect();
@@ -550,7 +557,7 @@ async fn handle_key_event(
                                     owner: parts[0].to_string(),
                                     repo: parts[1].to_string(),
                                     asset_pattern: if pattern.trim().is_empty() { None } else { Some(pattern.trim().to_string()) },
-                                    include_rolling: rolling,
+                                    channel: chan,
                                 };
                             }
                         }
@@ -579,10 +586,25 @@ async fn handle_key_event(
                     let desktop_path = entry.desktop_path.clone();
                     let _ = WrapperGenerator::generate(entry, &wrapper_path);
                     let _ = DesktopIntegrator::generate_desktop_entry(entry, &desktop_path);
+                    updated_entry = Some(entry.clone());
+                }
 
+                if let Some(entry) = updated_entry {
                     let _ = RegistryStorage::save(&state.paths.settings.registry_path, &state.registry);
                     state.log(format!("Saved configuration for {}", slug));
+
+                    let tx_clone = event_tx.clone();
+                    tokio::spawn(async move {
+                        if let Ok(res) = UpdateEngine::check_update(&entry).await {
+                            let _ = tx_clone.send(AppEvent::UpdateCheckResult {
+                                slug: entry.slug,
+                                update_available: res.update_available,
+                                latest_version: res.latest_version,
+                            });
+                        }
+                    });
                 }
+
                 state.active_modal = ActiveModal::None;
             }
             _ => {}

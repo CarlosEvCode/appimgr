@@ -62,7 +62,7 @@ pub fn draw(f: &mut Frame, state: &AppState) {
             app_slug,
             source_type_idx,
             github_repo,
-            include_rolling,
+            channel,
             asset_pattern,
             direct_url,
             extra_args,
@@ -74,7 +74,7 @@ pub fn draw(f: &mut Frame, state: &AppState) {
                 app_slug,
                 *source_type_idx,
                 github_repo,
-                *include_rolling,
+                *channel,
                 asset_pattern,
                 direct_url,
                 extra_args,
@@ -732,7 +732,7 @@ fn draw_config_modal(
     app_slug: &str,
     source_type_idx: usize,
     github_repo: &str,
-    include_rolling: bool,
+    channel: crate::models::ReleaseChannel,
     asset_pattern: &str,
     direct_url: &str,
     extra_args: &str,
@@ -786,14 +786,9 @@ fn draw_config_modal(
             if selected_field == 1 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
         ]));
 
-        let channel_name = if include_rolling {
-            "◄ Rolling / Nightly (Latest) ►"
-        } else {
-            "◄ Stable Tagged Releases ►"
-        };
         lines.push(Line::from(vec![
             Span::styled("  Release Channel:    ", sel(2)),
-            Span::styled(channel_name, if selected_field == 2 { Style::default().fg(t.yellow).add_modifier(Modifier::BOLD) } else { Style::default().fg(t.cyan) }),
+            Span::styled(channel.display_name(), if selected_field == 2 { Style::default().fg(t.yellow).add_modifier(Modifier::BOLD) } else { Style::default().fg(t.cyan) }),
         ]));
 
         lines.push(Line::from(vec![
