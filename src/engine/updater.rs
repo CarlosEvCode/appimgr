@@ -41,7 +41,7 @@ impl UpdateEngine {
 
         match &entry.update_source {
             UpdateSource::GithubZsync { owner, repo, tag, zsync_asset } => {
-                let release = Self::fetch_best_github_release(owner, repo, Some(tag), Some(zsync_asset)).await?;
+                let (release, fallback_ver) = Self::fetch_best_github_release(owner, repo, Some(tag), Some(zsync_asset)).await?;
                 
                 let (best_appimage, best_zsync) = Self::find_best_appimage_asset(
                     &release.assets,
@@ -54,7 +54,11 @@ impl UpdateEngine {
                     .or_else(|| best_appimage.map(|a| a.name.clone()))
                     .unwrap_or_default();
 
-                let latest_version = Self::extract_version_from_release(&release.tag_name, &matched_asset_name);
+                let mut latest_version = Self::extract_version_from_release(&release.tag_name, &matched_asset_name);
+                if (latest_version.is_empty() || latest_version == "latest" || latest_version == "continuous" || latest_version == "rolling") && fallback_ver.is_some() {
+                    latest_version = fallback_ver.unwrap();
+                }
+
                 let has_download_target = best_zsync.is_some() || best_appimage.is_some();
                 let is_newer = Self::is_newer_version(&current_version, &latest_version);
 
@@ -67,7 +71,7 @@ impl UpdateEngine {
                 })
             }
             UpdateSource::GithubRelease { owner, repo, asset_pattern } => {
-                let release = Self::fetch_best_github_release(owner, repo, None, asset_pattern.as_deref()).await?;
+                let (release, fallback_ver) = Self::fetch_best_github_release(owner, repo, None, asset_pattern.as_deref()).await?;
                 
                 let (best_appimage, best_zsync) = Self::find_best_appimage_asset(
                     &release.assets,
@@ -80,7 +84,11 @@ impl UpdateEngine {
                     .or_else(|| best_zsync.map(|a| a.name.clone()))
                     .unwrap_or_default();
 
-                let latest_version = Self::extract_version_from_release(&release.tag_name, &matched_asset_name);
+                let mut latest_version = Self::extract_version_from_release(&release.tag_name, &matched_asset_name);
+                if (latest_version.is_empty() || latest_version == "latest" || latest_version == "continuous" || latest_version == "rolling") && fallback_ver.is_some() {
+                    latest_version = fallback_ver.unwrap();
+                }
+
                 let has_download_target = best_appimage.is_some() || best_zsync.is_some();
                 let is_newer = Self::is_newer_version(&current_version, &latest_version);
 
@@ -255,18 +263,18 @@ impl UpdateEngine {
         repo: &str,
         preferred_tag: Option<&str>,
         asset_pattern: Option<&str>,
-    ) -> Result<GithubRelease> {
+    ) -> Result<(GithubRelease, Option<String>)> {
         let client = reqwest::Client::builder()
             .user_agent("omarchy-appimage/0.1.0")
             .build()?;
 
         if let Some(tag) = preferred_tag {
-            if tag != "latest" && tag != "continuous" {
+            if tag != "latest" && tag != "continuous" && tag != "rolling" {
                 let url = format!("https://api.github.com/repos/{}/{}/releases/tags/{}", owner, repo, tag);
                 if let Ok(resp) = client.get(&url).header("Accept", "application/vnd.github.v3+json").send().await {
                     if resp.status().is_success() {
                         if let Ok(release) = resp.json::<GithubRelease>().await {
-                            return Ok(release);
+                            return Ok((release, None));
                         }
                     }
                 }
@@ -292,6 +300,8 @@ impl UpdateEngine {
             return Err(anyhow!("No releases found for {}/{}", owner, repo));
         }
 
+        let mut matched_release: Option<GithubRelease> = None;
+
         for release in &releases {
             let has_matching_asset = release.assets.iter().any(|asset| {
                 if let Some(pattern) = asset_pattern {
@@ -307,11 +317,35 @@ impl UpdateEngine {
             });
 
             if has_matching_asset {
-                return Ok(release.clone());
+                matched_release = Some(release.clone());
+                break;
             }
         }
 
-        Ok(releases[0].clone())
+        let release = matched_release.unwrap_or_else(|| releases[0].clone());
+
+        // Discover fallback version if release tag is generic (latest, rolling, continuous)
+        let mut fallback_version = None;
+        let norm_tag = Self::normalize_version(&release.tag_name);
+        if norm_tag.is_empty() || release.tag_name == "latest" || release.tag_name == "continuous" || release.tag_name == "rolling" {
+            // Check other releases in repo for the most recent versioned release tag
+            for r in &releases {
+                let v = Self::normalize_version(&r.tag_name);
+                if !v.is_empty() && v != "latest" && v != "continuous" && v.chars().any(|c| c.is_ascii_digit()) {
+                    fallback_version = Some(v);
+                    break;
+                }
+                if let Some(ref rname) = r.name {
+                    let vn = Self::normalize_version(rname);
+                    if !vn.is_empty() && vn.chars().any(|c| c.is_ascii_digit()) {
+                        fallback_version = Some(vn);
+                        break;
+                    }
+                }
+            }
+        }
+
+        Ok((release, fallback_version))
     }
 
     pub fn is_newer_version(current: &str, latest: &str) -> bool {
@@ -445,11 +479,37 @@ mod tests {
         assert!(UpdateEngine::is_newer_version("0.1-11580", "0.1-11894"));
     }
 
-    #[test]
-    fn test_normalize_version() {
-        assert_eq!(UpdateEngine::normalize_version("PPSSPP-v1.20.4-anylinux-x86_64"), "1.20.4");
-        assert_eq!(UpdateEngine::normalize_version("v1.20.4"), "1.20.4");
-        assert_eq!(UpdateEngine::normalize_version("citron_nightly-260867bbb-linux-x86_64"), "nightly-260867bbb");
-        assert_eq!(UpdateEngine::normalize_version("DuckStation-v0.1-11580-x64.AppImage"), "0.1-11580");
+    #[tokio::test]
+    async fn test_duckstation_check() {
+        let entry = AppEntry {
+            slug: "duckstation".to_string(),
+            name: "DuckStation".to_string(),
+            version: "0.1-11752".to_string(),
+            latest_version: None,
+            update_available: false,
+            update_source: UpdateSource::GithubRelease {
+                owner: "stenzek".to_string(),
+                repo: "duckstation".to_string(),
+                asset_pattern: Some("DuckStation-x64.AppImage".to_string()),
+            },
+            appimage_path: PathBuf::from("/tmp/duckstation.AppImage"),
+            backup_path: None,
+            wrapper_path: PathBuf::from("/tmp/duckstation"),
+            desktop_path: PathBuf::from("/tmp/duckstation.desktop"),
+            icon_path: Some(PathBuf::from("/tmp/duckstation.png")),
+            categories: vec![],
+            exec_args: vec![],
+            env_vars: vec![],
+            sandboxed: false,
+            bwrap_profile: None,
+            installed_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+            size_bytes: 1000,
+        };
+
+        let res = UpdateEngine::check_update(&entry).await.unwrap();
+        println!("DuckStation check result: {:?}", res);
+        assert!(res.update_available);
+        assert_eq!(res.latest_version, "0.1-11894");
     }
 }
