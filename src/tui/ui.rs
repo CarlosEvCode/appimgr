@@ -160,14 +160,31 @@ fn draw_app_list(f: &mut Frame, area: Rect, state: &AppState) {
                 },
             );
 
+            let ver_text = if app.version.trim().is_empty() || app.version.to_lowercase() == "unknown" {
+                "-".to_string()
+            } else if app.version.starts_with('v') || app.version.starts_with('V') {
+                app.version.clone()
+            } else if app.version.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+                format!("v{}", app.version)
+            } else {
+                app.version.clone()
+            };
+
             let ver_span = Span::styled(
-                format!("v{:<8}", app.version),
+                format!("{:<10}", ver_text),
                 Style::default().fg(t.dark_fg),
             );
 
             let status_badge = if app.update_available {
                 if let Some(ref lat) = app.latest_version {
-                    Span::styled(format!(" → v{}", lat), Style::default().fg(t.yellow).add_modifier(Modifier::BOLD))
+                    let lat_str = if lat.starts_with('v') || lat.starts_with('V') {
+                        lat.clone()
+                    } else if lat.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+                        format!("v{}", lat)
+                    } else {
+                        lat.clone()
+                    };
+                    Span::styled(format!(" → {}", lat_str), Style::default().fg(t.yellow).add_modifier(Modifier::BOLD))
                 } else {
                     Span::styled(" [Update]", Style::default().fg(t.yellow))
                 }
@@ -214,16 +231,33 @@ fn draw_app_details(f: &mut Frame, area: Rect, state: &AppState) {
             UpdateSource::None => "None (Manual / Static)".to_string(),
         };
 
+        let clean_ver = if app.version.trim().is_empty() || app.version.to_lowercase() == "unknown" {
+            "latest".to_string()
+        } else if app.version.starts_with('v') || app.version.starts_with('V') {
+            app.version.clone()
+        } else if app.version.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+            format!("v{}", app.version)
+        } else {
+            app.version.clone()
+        };
+
         let (status_style, status_text) = if app.update_available {
             let lat = app.latest_version.as_deref().unwrap_or("Newer");
+            let lat_clean = if lat.starts_with('v') || lat.starts_with('V') {
+                lat.to_string()
+            } else if lat.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+                format!("v{}", lat)
+            } else {
+                lat.to_string()
+            };
             (
                 Style::default().fg(t.yellow).add_modifier(Modifier::BOLD),
-                format!("⚠ UPDATE AVAILABLE: v{} → v{} (Press [u] to Update)", app.version, lat),
+                format!("⚠ UPDATE AVAILABLE: {} → {} (Press [u] to Update)", clean_ver, lat_clean),
             )
         } else {
             (
                 Style::default().fg(t.green),
-                format!("✔ Up to date (v{} is the latest version)", app.version),
+                format!("✔ Up to date ({} is currently installed)", clean_ver),
             )
         };
 
@@ -234,7 +268,7 @@ fn draw_app_details(f: &mut Frame, area: Rect, state: &AppState) {
             ]),
             Line::from(vec![
                 Span::styled("Version:        ", Style::default().fg(t.cyan)),
-                Span::styled(&app.version, Style::default().fg(t.foreground)),
+                Span::styled(clean_ver, Style::default().fg(t.foreground)),
             ]),
             Line::from(vec![
                 Span::styled("Status:         ", Style::default().fg(t.cyan)),
@@ -590,9 +624,9 @@ fn draw_install_modal(
 
     // Manual path / search bar
     let input_title = if is_manual_mode {
-        " Manual Path / Search Input (Editing) "
+        " Manual Path / Search (Active) "
     } else {
-        " Manual Path / Search (Press [m] or [Tab] to type) "
+        " Manual Path / Search "
     };
 
     let input_block = Block::default()

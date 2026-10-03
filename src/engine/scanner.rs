@@ -83,6 +83,19 @@ impl AppImageScanner {
             });
         }
 
+        let format_ver = |v: &str| -> String {
+            let t = v.trim();
+            if t.is_empty() || t.to_lowercase() == "unknown" {
+                "latest".to_string()
+            } else if t.starts_with('v') || t.starts_with('V') {
+                t.to_string()
+            } else if t.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+                format!("v{}", t)
+            } else {
+                t.to_string()
+            }
+        };
+
         // Determine status tags relative to installed registry and other local files
         for app in &mut analyzed {
             let canon = app.path.canonicalize().unwrap_or_else(|_| app.path.clone());
@@ -91,18 +104,22 @@ impl AppImageScanner {
             });
 
             if let Some(inst) = installed_entry {
+                let inst_v = format_ver(&inst.version);
+                let app_v = format_ver(&app.version);
+
                 if inst.appimage_path == canon || inst.appimage_path == app.path {
                     app.is_installed = true;
-                    app.status_label = format!("[Installed: v{}]", inst.version);
+                    app.status_label = format!("[Installed: {}]", inst_v);
                 } else if UpdateEngine::is_newer_version(&inst.version, &app.version) {
                     app.is_upgrade = true;
-                    app.status_label = format!("[Upgrade: v{} → v{}]", inst.version, app.version);
+                    app.status_label = format!("[Upgrade: {} → {}]", inst_v, app_v);
                 } else if UpdateEngine::is_newer_version(&app.version, &inst.version) {
-                    app.status_label = format!("[Older: v{} < v{}]", app.version, inst.version);
+                    app.status_label = format!("[Older: {} < {}]", app_v, inst_v);
                 } else {
-                    app.status_label = format!("[Same as installed: v{}]", inst.version);
+                    app.status_label = format!("[Same: {}]", inst_v);
                 }
             } else {
+                let app_v = format_ver(&app.version);
                 // Not installed in registry. Check if multiple local files of this same app exist
                 if let Some(siblings) = by_slug.get(&app.slug) {
                     if siblings.len() > 1 {
@@ -110,15 +127,15 @@ impl AppImageScanner {
                             sib_ver == &app.version || !UpdateEngine::is_newer_version(&app.version, sib_ver)
                         });
                         if is_highest {
-                            app.status_label = format!("[New: v{}] ★ (Latest build)", app.version);
+                            app.status_label = format!("[New: {}] ★ (Latest)", app_v);
                         } else {
-                            app.status_label = format!("[New: v{}] (Older build)", app.version);
+                            app.status_label = format!("[New: {}] (Older)", app_v);
                         }
                     } else {
-                        app.status_label = format!("[New: v{}]", app.version);
+                        app.status_label = format!("[New: {}]", app_v);
                     }
                 } else {
-                    app.status_label = format!("[New: v{}]", app.version);
+                    app.status_label = format!("[New: {}]", app_v);
                 }
             }
         }

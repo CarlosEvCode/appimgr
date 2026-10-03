@@ -42,11 +42,24 @@ impl Installer {
         let slug = Self::slugify(&extracted.name);
 
         let filename = path.file_name().and_then(|f| f.to_str()).unwrap_or("");
-        let version = if let Some(ref v) = extracted.version {
-            Some(UpdateEngine::normalize_version(v))
-        } else {
-            let norm = UpdateEngine::normalize_version(filename);
-            if norm.is_empty() { None } else { Some(norm) }
+        let version = {
+            let extracted_v = extracted.version.as_deref().unwrap_or("").trim();
+            let norm_ext = if !extracted_v.is_empty() && extracted_v.to_lowercase() != "unknown" {
+                UpdateEngine::normalize_version(extracted_v)
+            } else {
+                String::new()
+            };
+
+            if !norm_ext.is_empty() {
+                Some(norm_ext)
+            } else {
+                let norm_file = UpdateEngine::normalize_version(filename);
+                if !norm_file.is_empty() {
+                    Some(norm_file)
+                } else {
+                    None
+                }
+            }
         };
 
         // If no ELF .upd_info but metainfo had a GitHub repo, use it as fallback
@@ -134,11 +147,24 @@ impl Installer {
             .unwrap_or("app.AppImage");
 
         // Extract clean version
-        let version = if let Some(ref v) = extracted.version {
-            UpdateEngine::normalize_version(v)
-        } else {
-            let norm = UpdateEngine::normalize_version(source_filename);
-            if norm.is_empty() { "1.0.0".to_string() } else { norm }
+        let version = {
+            let extracted_v = extracted.version.as_deref().unwrap_or("").trim();
+            let norm_ext = if !extracted_v.is_empty() && extracted_v.to_lowercase() != "unknown" {
+                UpdateEngine::normalize_version(extracted_v)
+            } else {
+                String::new()
+            };
+
+            if !norm_ext.is_empty() {
+                norm_ext
+            } else {
+                let norm_file = UpdateEngine::normalize_version(source_filename);
+                if !norm_file.is_empty() {
+                    norm_file
+                } else {
+                    "latest".to_string()
+                }
+            }
         };
 
         let app_dir = paths.app_dir(&slug);
