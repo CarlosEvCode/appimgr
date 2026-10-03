@@ -244,8 +244,7 @@ async fn handle_key_event(
             }
             KeyCode::Char('c') => {
                 if let Some(app) = state.selected_app() {
-                    let wayland = app.exec_args.iter().any(|a| a.contains("ozone-platform"));
-                    let args = app.exec_args.iter().filter(|a| !a.contains("ozone-platform")).cloned().collect::<Vec<_>>().join(" ");
+                    let args = app.exec_args.join(" ");
 
                     let (source_type_idx, github_repo, include_rolling, asset_pattern, direct_url) = match &app.update_source {
                         UpdateSource::GithubRelease { owner, repo, asset_pattern, include_rolling } => {
@@ -269,8 +268,6 @@ async fn handle_key_event(
                         include_rolling,
                         asset_pattern,
                         direct_url,
-                        wayland_enabled: wayland,
-                        sandboxed_enabled: app.sandboxed,
                         extra_args: args,
                         selected_field: 0,
                     };
@@ -466,8 +463,6 @@ async fn handle_key_event(
             include_rolling,
             asset_pattern,
             direct_url,
-            wayland_enabled,
-            sandboxed_enabled,
             extra_args,
             selected_field,
         } => match code {
@@ -475,10 +470,12 @@ async fn handle_key_event(
                 state.active_modal = ActiveModal::None;
             }
             KeyCode::Tab | KeyCode::Down => {
-                *selected_field = (*selected_field + 1) % 7;
+                let max_fields = if *source_type_idx == 0 { 5 } else if *source_type_idx == 1 { 3 } else { 2 };
+                *selected_field = (*selected_field + 1) % max_fields;
             }
             KeyCode::Up => {
-                *selected_field = if *selected_field == 0 { 6 } else { *selected_field - 1 };
+                let max_fields = if *source_type_idx == 0 { 5 } else if *source_type_idx == 1 { 3 } else { 2 };
+                *selected_field = if *selected_field == 0 { max_fields - 1 } else { *selected_field - 1 };
             }
             KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right => {
                 if *selected_field == 0 {
@@ -489,10 +486,6 @@ async fn handle_key_event(
                     }
                 } else if *selected_field == 2 && *source_type_idx == 0 {
                     *include_rolling = !*include_rolling;
-                } else if *selected_field == 4 {
-                    *wayland_enabled = !*wayland_enabled;
-                } else if *selected_field == 5 {
-                    *sandboxed_enabled = !*sandboxed_enabled;
                 }
             }
             KeyCode::Backspace => match *selected_field {
@@ -508,10 +501,12 @@ async fn handle_key_event(
                         asset_pattern.pop();
                     }
                 }
-                6 => {
-                    extra_args.pop();
+                _ => {
+                    let flag_field = if *source_type_idx == 0 { 4 } else if *source_type_idx == 1 { 2 } else { 1 };
+                    if *selected_field == flag_field {
+                        extra_args.pop();
+                    }
                 }
-                _ => {}
             },
             KeyCode::Char(c) => match *selected_field {
                 1 => {
@@ -526,15 +521,15 @@ async fn handle_key_event(
                         asset_pattern.push(c);
                     }
                 }
-                6 => {
-                    extra_args.push(c);
+                _ => {
+                    let flag_field = if *source_type_idx == 0 { 4 } else if *source_type_idx == 1 { 2 } else { 1 };
+                    if *selected_field == flag_field {
+                        extra_args.push(c);
+                    }
                 }
-                _ => {}
             },
             KeyCode::Enter => {
                 let slug = app_slug.clone();
-                let wayland = *wayland_enabled;
-                let sandboxed = *sandboxed_enabled;
                 let args_str = extra_args.clone();
                 let s_type = *source_type_idx;
                 let gh = github_repo.clone();
@@ -543,15 +538,7 @@ async fn handle_key_event(
                 let url = direct_url.clone();
 
                 if let Some(entry) = state.registry.find_by_slug_mut(&slug) {
-                    entry.sandboxed = sandboxed;
-                    let mut flags = Vec::new();
-                    if wayland {
-                        flags.push("--ozone-platform-hint=auto".to_string());
-                    }
-                    for part in args_str.split_whitespace() {
-                        flags.push(part.to_string());
-                    }
-                    entry.exec_args = flags;
+                    entry.exec_args = args_str.split_whitespace().map(|s| s.to_string()).collect();
 
                     // Update source mapping
                     match s_type {
@@ -578,7 +565,7 @@ async fn handle_key_event(
                             }
                         }
                         2 => {
-                            // Default / Embedded (inspect again or retain)
+                            // Default / Embedded
                         }
                         3 => {
                             // Manual only
@@ -587,7 +574,7 @@ async fn handle_key_event(
                         _ => {}
                     }
 
-                    // Regenerate wrapper script
+                    // Regenerate wrapper script and desktop entry
                     let wrapper_path = entry.wrapper_path.clone();
                     let desktop_path = entry.desktop_path.clone();
                     let _ = WrapperGenerator::generate(entry, &wrapper_path);

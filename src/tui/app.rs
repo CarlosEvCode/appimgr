@@ -36,10 +36,8 @@ pub enum ActiveModal {
         include_rolling: bool,
         asset_pattern: String,
         direct_url: String,
-        wayland_enabled: bool,
-        sandboxed_enabled: bool,
         extra_args: String,
-        selected_field: usize, // 0: Source Type, 1: Repo / URL, 2: Release Channel, 3: Asset Pattern, 4: Wayland, 5: Sandbox, 6: Extra Args
+        selected_field: usize, // 0: Source Type, 1: Repo / URL, 2: Release Channel, 3: Asset Pattern, 4: Extra Args
     },
     ConfirmDelete {
         app_slug: String,

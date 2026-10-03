@@ -192,11 +192,8 @@ impl Installer {
             None
         };
 
-        // Setup launch flags
-        let mut exec_args = options.exec_args;
-        if paths.settings.auto_wayland && !exec_args.iter().any(|a| a.contains("ozone-platform")) {
-            exec_args.push("--ozone-platform-hint=auto".to_string());
-        }
+        // Setup launch flags (empty by default)
+        let exec_args = options.exec_args;
 
         let wrapper_path = paths.wrapper_path(&slug);
         let desktop_path = paths.desktop_path(&slug);

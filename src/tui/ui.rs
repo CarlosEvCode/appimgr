@@ -65,8 +65,6 @@ pub fn draw(f: &mut Frame, state: &AppState) {
             include_rolling,
             asset_pattern,
             direct_url,
-            wayland_enabled,
-            sandboxed_enabled,
             extra_args,
             selected_field,
         } => {
@@ -79,8 +77,6 @@ pub fn draw(f: &mut Frame, state: &AppState) {
                 *include_rolling,
                 asset_pattern,
                 direct_url,
-                *wayland_enabled,
-                *sandboxed_enabled,
                 extra_args,
                 *selected_field,
                 state,
@@ -253,11 +249,11 @@ fn draw_app_details(f: &mut Frame, area: Rect, state: &AppState) {
                 Span::styled(update_src_str, Style::default().fg(t.yellow)),
             ]),
             Line::from(vec![
-                Span::styled("AppImage Path:  ", Style::default().fg(t.cyan)),
+                Span::styled("AppImage:       ", Style::default().fg(t.cyan)),
                 Span::styled(app.appimage_path.to_string_lossy(), Style::default().fg(t.dark_fg)),
             ]),
             Line::from(vec![
-                Span::styled("Launcher (bin): ", Style::default().fg(t.cyan)),
+                Span::styled("Binary Wrapper: ", Style::default().fg(t.cyan)),
                 Span::styled(app.wrapper_path.to_string_lossy(), Style::default().fg(t.dark_fg)),
             ]),
             Line::from(vec![
@@ -271,15 +267,8 @@ fn draw_app_details(f: &mut Frame, area: Rect, state: &AppState) {
             Line::from(vec![
                 Span::styled("Launch Flags:   ", Style::default().fg(t.cyan)),
                 Span::styled(
-                    if app.exec_args.is_empty() { "None".to_string() } else { app.exec_args.join(" ") },
-                    Style::default().fg(t.magenta),
-                ),
-            ]),
-            Line::from(vec![
-                Span::styled("Sandboxed:      ", Style::default().fg(t.cyan)),
-                Span::styled(
-                    if app.sandboxed { "Enabled (bwrap)" } else { "Disabled" },
-                    if app.sandboxed { Style::default().fg(t.green) } else { Style::default().fg(t.dark_fg) },
+                    if app.exec_args.is_empty() { "(none)".to_string() } else { app.exec_args.join(" ") },
+                    if app.exec_args.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.magenta) },
                 ),
             ]),
             Line::from(""),
@@ -290,19 +279,19 @@ fn draw_app_details(f: &mut Frame, area: Rect, state: &AppState) {
                 Span::styled(" [Enter] ", Style::default().fg(t.green).add_modifier(Modifier::BOLD)),
                 Span::styled("Run Application       ", Style::default().fg(t.foreground)),
                 Span::styled(" [u] ", Style::default().fg(t.yellow).add_modifier(Modifier::BOLD)),
-                Span::styled("Check/Update App", Style::default().fg(t.foreground)),
+                Span::styled("Check / Update App", Style::default().fg(t.foreground)),
             ]),
             Line::from(vec![
                 Span::styled(" [c]     ", Style::default().fg(t.cyan).add_modifier(Modifier::BOLD)),
-                Span::styled("Config & Sandbox      ", Style::default().fg(t.foreground)),
+                Span::styled("Config & Source       ", Style::default().fg(t.foreground)),
                 Span::styled(" [d] ", Style::default().fg(t.magenta).add_modifier(Modifier::BOLD)),
                 Span::styled("Rollback (.bak)", Style::default().fg(t.foreground)),
             ]),
             Line::from(vec![
                 Span::styled(" [x]     ", Style::default().fg(t.red).add_modifier(Modifier::BOLD)),
-                Span::styled("Uninstall & Clean     ", Style::default().fg(t.foreground)),
+                Span::styled("Uninstall             ", Style::default().fg(t.foreground)),
                 Span::styled(" [r] ", Style::default().fg(t.blue).add_modifier(Modifier::BOLD)),
-                Span::styled("Refresh State", Style::default().fg(t.foreground)),
+                Span::styled("Reload State", Style::default().fg(t.foreground)),
             ]),
         ];
 
@@ -411,7 +400,7 @@ fn draw_help_modal(f: &mut Frame, area: Rect, state: &AppState) {
         Line::from("  a           Add / Integrate new AppImage (auto-scanner)"),
         Line::from("  u           Check & update selected application"),
         Line::from("  U           Check & update all outdated applications"),
-        Line::from("  c           Configure launch arguments, Wayland & sandbox"),
+        Line::from("  c           Configure update stream & launch flags"),
         Line::from("  d           Rollback to previous version (.bak)"),
         Line::from("  x           Uninstall and clean desktop/binary links"),
         Line::from("  r           Reload registry database & theme"),
@@ -435,7 +424,7 @@ fn draw_install_modal(
     state: &AppState,
 ) {
     let t = &state.theme;
-    let modal_area = centered_rect(75, 75, area);
+    let modal_area = centered_rect(72, 70, area);
     f.render_widget(Clear, modal_area);
 
     let block = Block::default()
@@ -448,43 +437,44 @@ fn draw_install_modal(
         // Confirmation / Inspection Preview Screen
         let mut lines = vec![
             Line::from(vec![
-                Span::styled("✔ AppImage Inspected & Ready for Integration:", Style::default().fg(t.green).add_modifier(Modifier::BOLD)),
+                Span::styled("AppImage Details & Integration Plan", Style::default().fg(t.green).add_modifier(Modifier::BOLD)),
             ]),
             Line::from(""),
             Line::from(vec![
-                Span::styled("  • Application Name: ", Style::default().fg(t.cyan).add_modifier(Modifier::BOLD)),
+                Span::styled("  Application:    ", Style::default().fg(t.cyan).add_modifier(Modifier::BOLD)),
                 Span::styled(&meta.name, Style::default().fg(t.bright_fg).add_modifier(Modifier::BOLD)),
             ]),
             Line::from(vec![
-                Span::styled("  • Version:          ", Style::default().fg(t.cyan)),
+                Span::styled("  Version:        ", Style::default().fg(t.cyan)),
                 Span::styled(meta.version.as_deref().unwrap_or("1.0.0"), Style::default().fg(t.green)),
             ]),
             Line::from(vec![
-                Span::styled("  • Slug Identifier:  ", Style::default().fg(t.cyan)),
+                Span::styled("  Identifier:     ", Style::default().fg(t.cyan)),
                 Span::styled(&meta.slug, Style::default().fg(t.yellow)),
             ]),
             Line::from(vec![
-                Span::styled("  • Categories:       ", Style::default().fg(t.cyan)),
+                Span::styled("  Categories:     ", Style::default().fg(t.cyan)),
                 Span::styled(meta.categories.join(", "), Style::default().fg(t.foreground)),
-            ]),
-            Line::from(vec![
-                Span::styled("  • Update Stream:    ", Style::default().fg(t.cyan)),
-                Span::styled(format!("{:?}", meta.update_source), Style::default().fg(t.yellow)),
             ]),
             Line::from(""),
             Line::from(vec![
-                Span::styled("Integration actions:", Style::default().fg(t.muted)),
+                Span::styled("  Target Folder:  ", Style::default().fg(t.cyan)),
+                Span::styled(format!("~/Applications/{}/", meta.slug), Style::default().fg(t.dark_fg)),
             ]),
-            Line::from(format!("  1. Move AppImage into ~/Applications/{}/ (no leftover duplicates)", meta.slug)),
-            Line::from(format!("  2. Generate executable wrapper in ~/.local/bin/{}", meta.slug)),
-            Line::from(format!("  3. Install high-res icon and register desktop entry for {}", meta.name)),
-            Line::from("  4. If previous version existed, archive it safely as .bak for rollback"),
+            Line::from(vec![
+                Span::styled("  Launcher (bin): ", Style::default().fg(t.cyan)),
+                Span::styled(format!("~/.local/bin/{}", meta.slug), Style::default().fg(t.dark_fg)),
+            ]),
+            Line::from(vec![
+                Span::styled("  Desktop Entry:  ", Style::default().fg(t.cyan)),
+                Span::styled(format!("~/.local/share/applications/{}.desktop", meta.slug), Style::default().fg(t.dark_fg)),
+            ]),
             Line::from(""),
             Line::from(vec![
                 Span::styled(" [Enter] ", Style::default().fg(t.green).add_modifier(Modifier::BOLD)),
-                Span::styled("Confirm & Integrate into System    ", Style::default().fg(t.foreground)),
+                Span::styled("Install & Integrate    ", Style::default().fg(t.foreground)),
                 Span::styled(" [Esc / Backspace] ", Style::default().fg(t.red)),
-                Span::styled("Back to list", Style::default().fg(t.foreground)),
+                Span::styled("Back", Style::default().fg(t.foreground)),
             ]),
         ];
 
@@ -711,14 +701,12 @@ fn draw_config_modal(
     include_rolling: bool,
     asset_pattern: &str,
     direct_url: &str,
-    wayland_enabled: bool,
-    sandboxed_enabled: bool,
     extra_args: &str,
     selected_field: usize,
     state: &AppState,
 ) {
     let t = &state.theme;
-    let modal_area = centered_rect(75, 82, area);
+    let modal_area = centered_rect(70, 68, area);
     f.render_widget(Clear, modal_area);
 
     let block = Block::default()
@@ -728,10 +716,10 @@ fn draw_config_modal(
         .border_style(Style::default().fg(t.accent));
 
     let source_types = [
-        "GitHub Releases API (Fallback)",
-        "Direct zsync / HTTP URL",
-        "Embedded .upd_info (ELF Default)",
-        "Disabled / Manual Updates Only",
+        "GitHub Releases API (Auto / Custom)",
+        "Direct zsync / HTTP Download URL",
+        "Embedded .upd_info (ELF Header)",
+        "Manual Updates Only",
     ];
 
     let current_source_name = source_types.get(source_type_idx).unwrap_or(&"Custom");
@@ -746,19 +734,21 @@ fn draw_config_modal(
 
     let mut lines = vec![
         Line::from(vec![
-            Span::styled("─ Update Source Configuration ───────────────────────────────", Style::default().fg(t.muted)),
+            Span::styled("─ Update Source ─────────────────────────────────────", Style::default().fg(t.muted)),
         ]),
         Line::from(vec![
-            Span::styled("  Update Mode:          ", sel(0)),
+            Span::styled("  Update Mode:        ", sel(0)),
             Span::styled(format!("◄ {} ►", current_source_name), if selected_field == 0 { Style::default().fg(t.yellow).add_modifier(Modifier::BOLD) } else { Style::default().fg(t.accent) }),
             Span::styled(" (Space / ◄ / ► to change)", Style::default().fg(t.dark_fg)),
         ]),
     ];
 
+    let arg_field_idx;
+
     if source_type_idx == 0 {
         // GitHub Releases
         lines.push(Line::from(vec![
-            Span::styled("  GitHub Repo:          ", sel(1)),
+            Span::styled("  GitHub Repo:        ", sel(1)),
             Span::styled(if github_repo.is_empty() { "owner/repo (e.g. stenzek/duckstation)" } else { github_repo }, if github_repo.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
             if selected_field == 1 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
         ]));
@@ -769,52 +759,45 @@ fn draw_config_modal(
             "◄ Stable Tagged Releases Only ►"
         };
         lines.push(Line::from(vec![
-            Span::styled("  Release Channel:      ", sel(2)),
+            Span::styled("  Release Channel:    ", sel(2)),
             Span::styled(channel_name, if selected_field == 2 { Style::default().fg(t.yellow).add_modifier(Modifier::BOLD) } else { Style::default().fg(t.cyan) }),
             Span::styled(" (Space / ◄ / ► to toggle)", Style::default().fg(t.dark_fg)),
         ]));
 
         lines.push(Line::from(vec![
-            Span::styled("  Asset Name Pattern:   ", sel(3)),
-            Span::styled(if asset_pattern.is_empty() { "Auto-detect 64-bit AppImage (or *duckstation*.AppImage)" } else { asset_pattern }, if asset_pattern.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
+            Span::styled("  Asset Pattern:      ", sel(3)),
+            Span::styled(if asset_pattern.is_empty() { "Auto-detect (e.g. *x86_64*.AppImage)" } else { asset_pattern }, if asset_pattern.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
             if selected_field == 3 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
         ]));
-        lines.push(Line::from(vec![
-            Span::styled("    ℹ Tip: Matches exact names or glob wildcards. x86_64, x64, and amd64 are matched automatically.", Style::default().fg(t.dark_fg)),
-        ]));
+
+        arg_field_idx = 4;
     } else if source_type_idx == 1 {
         // Direct URL
         lines.push(Line::from(vec![
-            Span::styled("  Direct Download URL:  ", sel(1)),
+            Span::styled("  Download URL:       ", sel(1)),
             Span::styled(if direct_url.is_empty() { "https://domain.com/app.AppImage(.zsync)" } else { direct_url }, if direct_url.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
             if selected_field == 1 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
         ]));
+
+        arg_field_idx = 2;
     } else {
-        lines.push(Line::from(vec![
-            Span::styled("    ℹ Uses embedded AppImage update information if present, or manual additions.", Style::default().fg(t.dark_fg)),
-        ]));
+        arg_field_idx = 1;
     }
 
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
-        Span::styled("─ Runtime Flags & Security Sandboxing ──────────────────────", Style::default().fg(t.muted)),
+        Span::styled("─ Launch Configuration ───────────────────────────────", Style::default().fg(t.muted)),
     ]));
 
     lines.push(Line::from(vec![
-        Span::styled(format!("  [ {} ]  Wayland Native Flags (--ozone-platform-hint=auto)", if wayland_enabled { "X" } else { " " }), sel(4)),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled(format!("  [ {} ]  Bubblewrap Sandbox Isolation (bwrap container)", if sandboxed_enabled { "X" } else { " " }), sel(5)),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled("  Extra Launch Arguments: ", sel(6)),
+        Span::styled("  Launch Arguments:   ", sel(arg_field_idx)),
         Span::styled(if extra_args.is_empty() { "(none)" } else { extra_args }, if extra_args.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.magenta) }),
-        if selected_field == 6 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
+        if selected_field == arg_field_idx { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
     ]));
 
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
-        Span::styled("[Tab / ↓ / ↑] Switch Field  •  [Space / ◄ / ►] Cycle / Toggle  •  [Enter] Save  •  [Esc] Cancel", Style::default().fg(t.dark_fg)),
+        Span::styled("[Tab / ↓ / ↑] Switch Field  •  [Space / ◄ / ►] Change  •  [Enter] Save  •  [Esc] Cancel", Style::default().fg(t.dark_fg)),
     ]));
 
     let p = Paragraph::new(lines).block(block).wrap(Wrap { trim: true });

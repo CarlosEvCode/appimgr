@@ -32,7 +32,7 @@ impl Default for Settings {
             icons_dir,
             bin_dir,
             default_sandbox: false,
-            auto_wayland: true,
+            auto_wayland: false,
         }
     }
 }
