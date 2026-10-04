@@ -102,20 +102,81 @@ impl UpdateEngine {
                 })
             }
             UpdateSource::Zsync { url } => {
-                Ok(UpdateCheckResult {
-                    update_available: false,
-                    current_version,
-                    latest_version: "Unknown".to_string(),
-                    download_url: None,
-                    zsync_url: Some(url.clone()),
-                })
+                let client = reqwest::Client::builder()
+                    .user_agent("omarchy-appimage/0.1.0")
+                    .timeout(std::time::Duration::from_secs(10))
+                    .build()?;
+                let resp = client.get(url).send().await?;
+                if resp.status().is_success() {
+                    let bytes = resp.bytes().await?;
+                    let (header, _) = crate::engine::zsync::ZsyncClient::parse_control_file(&bytes)?;
+
+                    let mut latest_version = Self::normalize_version(&header.filename);
+                    if latest_version.is_empty() {
+                        if let Some(ref u) = header.url {
+                            latest_version = Self::normalize_version(u);
+                        }
+                    }
+                    if latest_version.is_empty() {
+                        latest_version = "latest".to_string();
+                    }
+
+                    // Resolve target download URL
+                    let download_url = if let Some(ref target) = header.url {
+                        if target.starts_with("http://") || target.starts_with("https://") {
+                            target.clone()
+                        } else {
+                            let base = url::Url::parse(url)?;
+                            base.join(target)?.to_string()
+                        }
+                    } else if !header.filename.is_empty() {
+                        let base = url::Url::parse(url)?;
+                        base.join(&header.filename)?.to_string()
+                    } else {
+                        url.strip_suffix(".zsync").unwrap_or(url).to_string()
+                    };
+
+                    let is_newer = if !current_version.is_empty() && current_version.to_lowercase() != "unknown" {
+                        Self::is_newer_version(&current_version, &latest_version)
+                    } else {
+                        true
+                    };
+
+                    Ok(UpdateCheckResult {
+                        update_available: is_newer,
+                        current_version,
+                        latest_version,
+                        download_url: Some(download_url),
+                        zsync_url: Some(url.clone()),
+                    })
+                } else {
+                    Err(anyhow!("Failed to fetch zsync control file from {}: HTTP {}", url, resp.status()))
+                }
             }
             UpdateSource::Url { url } => {
+                let client = reqwest::Client::builder()
+                    .user_agent("omarchy-appimage/0.1.0")
+                    .timeout(std::time::Duration::from_secs(10))
+                    .build()?;
+                let mut latest_version = "Direct URL".to_string();
+                let mut download_url = url.clone();
+                let mut is_newer = false;
+
+                if let Ok(resp) = client.head(url).send().await {
+                    let final_url = resp.url().to_string();
+                    let norm = Self::normalize_version(&final_url);
+                    if !norm.is_empty() {
+                        latest_version = norm.clone();
+                        is_newer = Self::is_newer_version(&current_version, &latest_version);
+                    }
+                    download_url = final_url;
+                }
+
                 Ok(UpdateCheckResult {
-                    update_available: false,
+                    update_available: is_newer,
                     current_version,
-                    latest_version: "Direct URL".to_string(),
-                    download_url: Some(url.clone()),
+                    latest_version,
+                    download_url: Some(download_url),
                     zsync_url: None,
                 })
             }
@@ -220,6 +281,7 @@ impl UpdateEngine {
             "-linux-x86_64",
             "-linux-aarch64",
             "-linux-arm64",
+            "-linux-amd64",
             "-anylinux",
             "-x86_64",
             "-x86-64",
@@ -227,6 +289,12 @@ impl UpdateEngine {
             "-amd64",
             "-aarch64",
             "-arm64",
+            "-clang-pgo",
+            "-gcc-standard",
+            "-clang",
+            "-gcc",
+            "-pgo",
+            "-standard",
             "-use-nopgo",
             ".AppImage",
             ".appimage",
@@ -735,5 +803,35 @@ mod tests {
         assert!(res_eden.update_available);
         assert_eq!(res_eden.latest_version, "0.2.1");
         assert!(res_eden.download_url.is_some());
+
+        // 5. Test Direct Zsync (e.g. Eden direct zsync from stable.eden-emu.dev)
+        let eden_zsync_entry = AppEntry {
+            slug: "eden".to_string(),
+            name: "Eden".to_string(),
+            version: "0.2.0".to_string(),
+            latest_version: None,
+            update_available: false,
+            update_source: UpdateSource::Zsync {
+                url: "https://stable.eden-emu.dev/latest/Eden-Linux-amd64-clang-pgo.AppImage.zsync".to_string(),
+            },
+            appimage_path: PathBuf::from("/tmp/eden.AppImage"),
+            backup_path: None,
+            wrapper_path: PathBuf::from("/tmp/eden"),
+            desktop_path: PathBuf::from("/tmp/eden.desktop"),
+            icon_path: None,
+            categories: vec![],
+            exec_args: vec![],
+            env_vars: vec![],
+            sandboxed: false,
+            bwrap_profile: None,
+            installed_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+            size_bytes: 1000,
+        };
+        let res_zsync = UpdateEngine::check_update(&eden_zsync_entry).await.unwrap();
+        println!("Eden direct zsync check result: {:?}", res_zsync);
+        assert!(res_zsync.update_available);
+        assert_eq!(res_zsync.latest_version, "0.2.1");
+        assert!(res_zsync.download_url.unwrap().contains("v0.2.1"));
     }
 }
