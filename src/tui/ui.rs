@@ -186,10 +186,10 @@ fn draw_app_list(f: &mut Frame, area: Rect, state: &AppState) {
                     };
                     Span::styled(format!(" → {}", lat_str), Style::default().fg(t.yellow).add_modifier(Modifier::BOLD))
                 } else {
-                    Span::styled(" [Update]", Style::default().fg(t.yellow))
+                    Span::styled(" [Update]", Style::default().fg(t.yellow).add_modifier(Modifier::BOLD))
                 }
             } else {
-                Span::styled(" [Up to date]", Style::default().fg(t.green))
+                Span::raw("")
             };
 
             let line = Line::from(vec![bullet, name_span, ver_span, status_badge]);
