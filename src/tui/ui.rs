@@ -252,12 +252,12 @@ fn draw_app_details(f: &mut Frame, area: Rect, state: &AppState) {
             };
             (
                 Style::default().fg(t.yellow).add_modifier(Modifier::BOLD),
-                format!("⚠ UPDATE AVAILABLE: {} → {} (Press [u] to Update)", clean_ver, lat_clean),
+                format!("Update Available (→ {})", lat_clean),
             )
         } else {
             (
                 Style::default().fg(t.green),
-                format!("✔ Up to date ({} is currently installed)", clean_ver),
+                "✔ Up to date".to_string(),
             )
         };
 
