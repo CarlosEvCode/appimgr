@@ -26,9 +26,9 @@ impl ReleaseChannel {
     pub fn display_name(&self) -> &'static str {
         match self {
             ReleaseChannel::Stable => "◄ Stable Releases ►",
-            ReleaseChannel::PreRelease => "◄ Pre-Releases & Betas (e.g. PCSX2, RC) ►",
-            ReleaseChannel::Rolling => "◄ Rolling / Nightly (e.g. DuckStation, Master) ►",
-            ReleaseChannel::Any => "◄ Any / All Channels (Latest Published) ►",
+            ReleaseChannel::PreRelease => "◄ Pre-Releases & Betas ►",
+            ReleaseChannel::Rolling => "◄ Rolling / Nightly ►",
+            ReleaseChannel::Any => "◄ Any / All Channels ►",
         }
     }
 

@@ -793,7 +793,7 @@ fn draw_config_modal(
 
         lines.push(Line::from(vec![
             Span::styled("  Asset Pattern:      ", sel(3)),
-            Span::styled(if asset_pattern.is_empty() { "Auto-detect (*x86_64*.AppImage)" } else { asset_pattern }, if asset_pattern.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
+            Span::styled(if asset_pattern.is_empty() { "Auto-detect" } else { asset_pattern }, if asset_pattern.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
             if selected_field == 3 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
         ]));
 
@@ -802,7 +802,7 @@ fn draw_config_modal(
         // Direct URL
         lines.push(Line::from(vec![
             Span::styled("  Download URL:       ", sel(1)),
-            Span::styled(if direct_url.is_empty() { "https://domain.com/app.AppImage(.zsync)" } else { direct_url }, if direct_url.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
+            Span::styled(if direct_url.is_empty() { "https://example.com/app.AppImage" } else { direct_url }, if direct_url.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
             if selected_field == 1 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
         ]));
 
