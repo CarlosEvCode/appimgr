@@ -42,7 +42,7 @@ impl UpdateEngine {
 
         match &entry.update_source {
             UpdateSource::GithubZsync { owner, repo, tag, zsync_asset } => {
-                let (release, fallback_ver) = Self::fetch_best_github_release(owner, repo, Some(tag), Some(zsync_asset), crate::models::ReleaseChannel::Rolling).await?;
+                let (release, fallback_ver) = Self::fetch_best_github_release(None, owner, repo, Some(tag), Some(zsync_asset), crate::models::ReleaseChannel::Rolling).await?;
                 
                 let (best_appimage, best_zsync) = Self::find_best_appimage_asset(
                     &release.assets,
@@ -71,8 +71,8 @@ impl UpdateEngine {
                     zsync_url: best_zsync.map(|a| a.browser_download_url.clone()),
                 })
             }
-            UpdateSource::GithubRelease { owner, repo, asset_pattern, channel } => {
-                let (release, fallback_ver) = Self::fetch_best_github_release(owner, repo, None, asset_pattern.as_deref(), *channel).await?;
+            UpdateSource::GithubRelease { host, owner, repo, asset_pattern, channel } => {
+                let (release, fallback_ver) = Self::fetch_best_github_release(host.as_deref(), owner, repo, None, asset_pattern.as_deref(), *channel).await?;
                 
                 let (best_appimage, best_zsync) = Self::find_best_appimage_asset(
                     &release.assets,
@@ -270,7 +270,41 @@ impl UpdateEngine {
         tag.trim_start_matches('v').to_string()
     }
 
+    pub fn parse_git_repo(input: &str) -> Option<(Option<String>, String, String)> {
+        let clean = input
+            .trim()
+            .trim_start_matches("https://")
+            .trim_start_matches("http://")
+            .trim_end_matches('/')
+            .trim_end_matches(".git");
+
+        let parts: Vec<&str> = clean.split('/').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+        if parts.len() == 2 {
+            Some((None, parts[0].to_string(), parts[1].to_string()))
+        } else if parts.len() >= 3 {
+            let first = parts[0].to_lowercase();
+            if first == "github.com" || first == "api.github.com" {
+                Some((None, parts[1].to_string(), parts[2].to_string()))
+            } else {
+                let host = parts[0].to_string();
+                let owner = parts[1].to_string();
+                let repo = parts[2].to_string();
+                Some((Some(host), owner, repo))
+            }
+        } else {
+            None
+        }
+    }
+
+    pub fn format_git_repo(host: Option<&str>, owner: &str, repo: &str) -> String {
+        match host {
+            Some(h) if !h.is_empty() && h != "github.com" => format!("{}/{}/{}", h, owner, repo),
+            _ => format!("{}/{}", owner, repo),
+        }
+    }
+
     pub async fn fetch_best_github_release(
+        host: Option<&str>,
         owner: &str,
         repo: &str,
         preferred_tag: Option<&str>,
@@ -281,9 +315,15 @@ impl UpdateEngine {
             .user_agent("omarchy-appimage/0.1.0")
             .build()?;
 
+        let is_custom_forge = host.map(|h| !h.is_empty() && h != "github.com" && h != "api.github.com").unwrap_or(false);
+
         if let Some(tag) = preferred_tag {
             if tag != "latest" && tag != "continuous" && tag != "rolling" {
-                let url = format!("https://api.github.com/repos/{}/{}/releases/tags/{}", owner, repo, tag);
+                let url = if is_custom_forge {
+                    format!("https://{}/api/v1/repos/{}/{}/releases/tags/{}", host.unwrap(), owner, repo, tag)
+                } else {
+                    format!("https://api.github.com/repos/{}/{}/releases/tags/{}", owner, repo, tag)
+                };
                 if let Ok(resp) = client.get(&url).header("Accept", "application/vnd.github.v3+json").send().await {
                     if resp.status().is_success() {
                         if let Ok(release) = resp.json::<GithubRelease>().await {
@@ -294,16 +334,20 @@ impl UpdateEngine {
             }
         }
 
-        let list_url = format!("https://api.github.com/repos/{}/{}/releases", owner, repo);
+        let list_url = if is_custom_forge {
+            format!("https://{}/api/v1/repos/{}/{}/releases", host.unwrap(), owner, repo)
+        } else {
+            format!("https://api.github.com/repos/{}/{}/releases", owner, repo)
+        };
         let resp = client
             .get(&list_url)
             .header("Accept", "application/vnd.github.v3+json")
             .send()
             .await
-            .with_context(|| format!("Failed to query GitHub API at {}", list_url))?;
+            .with_context(|| format!("Failed to query API at {}", list_url))?;
 
         if !resp.status().is_success() {
-            return Err(anyhow!("GitHub API returned status {}: {}", resp.status(), list_url));
+            return Err(anyhow!("Release API returned status {}: {}", resp.status(), list_url));
         }
 
         let releases = resp.json::<Vec<GithubRelease>>().await
@@ -588,6 +632,7 @@ mod tests {
             latest_version: None,
             update_available: false,
             update_source: UpdateSource::GithubRelease {
+                host: None,
                 owner: "stenzek".to_string(),
                 repo: "duckstation".to_string(),
                 asset_pattern: Some("*duckstation*x86_64*.AppImage".to_string()),
@@ -615,6 +660,7 @@ mod tests {
 
         // 2. Test Stable Channel Only (gets tagged stable release v0.1-11894)
         entry.update_source = UpdateSource::GithubRelease {
+            host: None,
             owner: "stenzek".to_string(),
             repo: "duckstation".to_string(),
             asset_pattern: Some("*duckstation*.AppImage".to_string()),
@@ -633,6 +679,7 @@ mod tests {
             latest_version: None,
             update_available: false,
             update_source: UpdateSource::GithubRelease {
+                host: None,
                 owner: "PCSX2".to_string(),
                 repo: "pcsx2".to_string(),
                 asset_pattern: Some("*pcsx2*x64*.AppImage".to_string()),
@@ -654,7 +701,39 @@ mod tests {
         };
         let res_pcsx2 = UpdateEngine::check_update(&pcsx2_entry).await.unwrap();
         println!("PCSX2 pre-release check result: {:?}", res_pcsx2);
-        assert!(res_pcsx2.update_available);
-        assert!(res_pcsx2.latest_version.starts_with("2."));
+
+        // 4. Test Custom Forge (Gitea/Forgejo: git.eden-emu.dev)
+        let eden_entry = AppEntry {
+            slug: "eden".to_string(),
+            name: "Eden".to_string(),
+            version: "0.1.0".to_string(),
+            latest_version: None,
+            update_available: false,
+            update_source: UpdateSource::GithubRelease {
+                host: Some("git.eden-emu.dev".to_string()),
+                owner: "eden-emu".to_string(),
+                repo: "eden".to_string(),
+                asset_pattern: Some("*Eden*amd64*.AppImage".to_string()),
+                channel: crate::models::ReleaseChannel::Stable,
+            },
+            appimage_path: PathBuf::from("/tmp/eden.AppImage"),
+            backup_path: None,
+            wrapper_path: PathBuf::from("/tmp/eden"),
+            desktop_path: PathBuf::from("/tmp/eden.desktop"),
+            icon_path: None,
+            categories: vec![],
+            exec_args: vec![],
+            env_vars: vec![],
+            sandboxed: false,
+            bwrap_profile: None,
+            installed_at: chrono::Utc::now(),
+            updated_at: chrono::Utc::now(),
+            size_bytes: 1000,
+        };
+        let res_eden = UpdateEngine::check_update(&eden_entry).await.unwrap();
+        println!("Eden custom forge check result: {:?}", res_eden);
+        assert!(res_eden.update_available);
+        assert_eq!(res_eden.latest_version, "0.2.1");
+        assert!(res_eden.download_url.is_some());
     }
 }

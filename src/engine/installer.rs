@@ -65,11 +65,11 @@ impl Installer {
         // If no ELF .upd_info but metainfo had a GitHub repo, use it as fallback
         let update_source = if inspect_res.update_source == UpdateSource::None {
             if let Some(ref gh) = extracted.github_repo_hint {
-                let parts: Vec<&str> = gh.split('/').collect();
-                if parts.len() == 2 {
+                if let Some((host, owner, repo)) = UpdateEngine::parse_git_repo(gh) {
                     UpdateSource::GithubRelease {
-                        owner: parts[0].to_string(),
-                        repo: parts[1].to_string(),
+                        host,
+                        owner,
+                        repo,
                         asset_pattern: Some(format!("*{}*.AppImage", slug)),
                         channel: crate::models::ReleaseChannel::Rolling,
                     }
@@ -109,12 +109,12 @@ impl Installer {
         let slug = options.custom_slug.unwrap_or_else(|| Self::slugify(&name));
 
         // Determine update source
-        let update_source = if let Some(repo) = options.github_repo {
-            let parts: Vec<&str> = repo.split('/').collect();
-            if parts.len() == 2 {
+        let update_source = if let Some(repo_str) = options.github_repo {
+            if let Some((host, owner, repo)) = UpdateEngine::parse_git_repo(&repo_str) {
                 UpdateSource::GithubRelease {
-                    owner: parts[0].to_string(),
-                    repo: parts[1].to_string(),
+                    host,
+                    owner,
+                    repo,
                     asset_pattern: None,
                     channel: crate::models::ReleaseChannel::Rolling,
                 }
@@ -123,11 +123,11 @@ impl Installer {
             }
         } else if inspect_res.update_source == UpdateSource::None {
             if let Some(ref gh) = extracted.github_repo_hint {
-                let parts: Vec<&str> = gh.split('/').collect();
-                if parts.len() == 2 {
+                if let Some((host, owner, repo)) = UpdateEngine::parse_git_repo(gh) {
                     UpdateSource::GithubRelease {
-                        owner: parts[0].to_string(),
-                        repo: parts[1].to_string(),
+                        host,
+                        owner,
+                        repo,
                         asset_pattern: Some(format!("*{}*.AppImage", slug)),
                         channel: crate::models::ReleaseChannel::Rolling,
                     }

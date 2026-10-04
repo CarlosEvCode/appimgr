@@ -66,7 +66,10 @@ pub enum UpdateSource {
     Url {
         url: String,
     },
+    #[serde(alias = "git_release")]
     GithubRelease {
+        #[serde(default)]
+        host: Option<String>,
         owner: String,
         repo: String,
         asset_pattern: Option<String>,

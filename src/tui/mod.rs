@@ -248,8 +248,8 @@ async fn handle_key_event(
                     let args = app.exec_args.join(" ");
 
                     let (source_type_idx, github_repo, channel, asset_pattern, direct_url) = match &app.update_source {
-                        UpdateSource::GithubRelease { owner, repo, asset_pattern, channel } => {
-                            (0, format!("{}/{}", owner, repo), *channel, asset_pattern.clone().unwrap_or_default(), String::new())
+                        UpdateSource::GithubRelease { host, owner, repo, asset_pattern, channel } => {
+                            (0, UpdateEngine::format_git_repo(host.as_deref(), owner, repo), *channel, asset_pattern.clone().unwrap_or_default(), String::new())
                         }
                         UpdateSource::Zsync { url } | UpdateSource::Url { url } => {
                             (1, String::new(), crate::models::ReleaseChannel::Stable, String::new(), url.clone())
@@ -550,12 +550,12 @@ async fn handle_key_event(
                     // Update source mapping
                     match s_type {
                         0 => {
-                            // GitHub Release
-                            let parts: Vec<&str> = gh.split('/').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
-                            if parts.len() == 2 {
+                            // Git / GitHub Release
+                            if let Some((host, owner, repo)) = UpdateEngine::parse_git_repo(&gh) {
                                 entry.update_source = UpdateSource::GithubRelease {
-                                    owner: parts[0].to_string(),
-                                    repo: parts[1].to_string(),
+                                    host,
+                                    owner,
+                                    repo,
                                     asset_pattern: if pattern.trim().is_empty() { None } else { Some(pattern.trim().to_string()) },
                                     channel: chan,
                                 };

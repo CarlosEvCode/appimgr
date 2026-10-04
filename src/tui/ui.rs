@@ -225,7 +225,13 @@ fn draw_app_details(f: &mut Frame, area: Rect, state: &AppState) {
         let size_mb = app.size_bytes as f64 / 1_048_576.0;
         let update_src_str = match &app.update_source {
             UpdateSource::GithubZsync { owner, repo, .. } => format!("GitHub zsync ({}/{})", owner, repo),
-            UpdateSource::GithubRelease { owner, repo, .. } => format!("GitHub Release ({}/{})", owner, repo),
+            UpdateSource::GithubRelease { host, owner, repo, .. } => {
+                if let Some(h) = host {
+                    format!("{} ({}/{})", h, owner, repo)
+                } else {
+                    format!("GitHub Release ({}/{})", owner, repo)
+                }
+            }
             UpdateSource::Zsync { url } => format!("Direct zsync ({})", url),
             UpdateSource::Url { url } => format!("Direct URL ({})", url),
             UpdateSource::None => "None (Manual / Static)".to_string(),
@@ -779,10 +785,10 @@ fn draw_config_modal(
     let arg_field_idx;
 
     if source_type_idx == 0 {
-        // GitHub Releases
+        // GitHub / Custom Forge Releases
         lines.push(Line::from(vec![
-            Span::styled("  GitHub Repo:        ", sel(1)),
-            Span::styled(if github_repo.is_empty() { "owner/repo" } else { github_repo }, if github_repo.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
+            Span::styled("  Git Repo / Forge:   ", sel(1)),
+            Span::styled(if github_repo.is_empty() { "owner/repo or host/owner/repo" } else { github_repo }, if github_repo.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
             if selected_field == 1 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
         ]));
 
