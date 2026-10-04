@@ -28,54 +28,49 @@ impl AppImageScanner {
         let scan_targets = vec![
             home.join("Downloads"),
             home.join("Descargas"),
-            home.join("Desktop"),
-            home.join("Escritorio"),
             home.join("Applications"),
             home.join("Apps"),
-            home.join("Proyectos"),
+            home.join("Desktop"),
+            home.join("Escritorio"),
+            home.join(".local/bin"),
             PathBuf::from("/tmp"),
-            std::env::current_dir().unwrap_or_else(|_| home.clone()),
         ];
 
         let mut seen_paths = std::collections::HashSet::new();
 
         for dir in scan_targets {
             if dir.exists() && dir.is_dir() {
-                Self::collect_files_in_directory(&dir, 3, &mut raw_files, &mut seen_paths);
+                Self::collect_files_in_directory(&dir, 2, &mut raw_files, &mut seen_paths);
             }
         }
 
         Self::collect_files_in_directory(&home, 1, &mut raw_files, &mut seen_paths);
 
-        // Analyze and group by application slug
+        // Analyze and group by application slug instantaneously from filenames
         let mut analyzed: Vec<DiscoveredAppImage> = Vec::new();
         let mut by_slug: HashMap<String, Vec<(usize, String)>> = HashMap::new();
 
         for (idx, (path, filename, size_bytes)) in raw_files.into_iter().enumerate() {
-            // Fast inspection: inspect metadata or fallback to filename
-            let (slug, version) = if let Ok(meta) = Installer::inspect_only(&path) {
-                let v = meta.version.unwrap_or_else(|| UpdateEngine::normalize_version(&filename));
-                let clean_v = if v.is_empty() || v.to_uppercase() == "UNKNOWN" {
-                    let fallback = UpdateEngine::normalize_version(&filename);
-                    if fallback.is_empty() { "1.0.0".to_string() } else { fallback }
-                } else {
-                    v
-                };
-                (meta.slug, clean_v)
-            } else {
-                let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("app");
-                let slug = Installer::slugify(stem);
-                let v = UpdateEngine::normalize_version(&filename);
-                (slug, if v.is_empty() { "1.0.0".to_string() } else { v })
-            };
+            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("app");
+            let norm_v = UpdateEngine::normalize_version(&filename);
+            let version = if norm_v.is_empty() { "latest".to_string() } else { norm_v };
 
-            by_slug.entry(slug.clone()).or_default().push((idx, version.clone()));
+            let mut slug_base = stem.to_string();
+            if version != "latest" {
+                if let Some(pos) = slug_base.to_lowercase().find(&version.to_lowercase()) {
+                    slug_base.truncate(pos);
+                }
+            }
+            let slug = Installer::slugify(&slug_base);
+            let final_slug = if slug.is_empty() { Installer::slugify(stem) } else { slug };
+
+            by_slug.entry(final_slug.clone()).or_default().push((idx, version.clone()));
 
             analyzed.push(DiscoveredAppImage {
                 path,
                 filename,
                 size_bytes,
-                slug,
+                slug: final_slug,
                 version,
                 status_label: String::new(),
                 is_installed: false,
