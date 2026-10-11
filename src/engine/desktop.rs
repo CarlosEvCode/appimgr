@@ -101,4 +101,132 @@ X-Omarchy-Managed=true
 
         Ok(())
     }
+
+    /// Clean up any duplicate or stray desktop entries for a specific application slug
+    pub fn clean_stray_desktop_entries(
+        desktop_dir: &Path,
+        slug: &str,
+        app_dir: &Path,
+        wrapper_path: &Path,
+        keep_desktop_path: Option<&Path>,
+    ) {
+        if !desktop_dir.exists() {
+            return;
+        }
+
+        let app_dir_canon = app_dir.canonicalize().unwrap_or_else(|_| app_dir.to_path_buf());
+        let wrapper_canon = wrapper_path.canonicalize().unwrap_or_else(|_| wrapper_path.to_path_buf());
+        let slug_lower = slug.to_lowercase();
+        let mut removed_any = false;
+
+        if let Ok(entries) = fs::read_dir(desktop_dir) {
+            for entry in entries.filter_map(|e| e.ok()) {
+                let path = entry.path();
+                if path.extension().and_then(|s| s.to_str()) != Some("desktop") {
+                    continue;
+                }
+
+                if let Some(keep) = keep_desktop_path {
+                    if path == keep {
+                        continue;
+                    }
+                }
+
+                let filename = path.file_name().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+                let mut should_remove = false;
+
+                // 1. If filename contains the exact slug as a word/segment (e.g. "ai.storyteller.artcraft-launcher.desktop")
+                if filename.contains(&slug_lower) {
+                    should_remove = true;
+                }
+
+                // 2. Or if content's Exec/TryExec points to app_dir or wrapper_path
+                if !should_remove {
+                    if let Ok(content) = fs::read_to_string(&path) {
+                        for line in content.lines() {
+                            let line_trim = line.trim();
+                            if line_trim.starts_with("Exec=") || line_trim.starts_with("TryExec=") {
+                                if let Some((_, val)) = line_trim.split_once('=') {
+                                    let exec_cmd = val.trim().trim_matches('"');
+                                    let cmd_first = exec_cmd.split_whitespace().next().unwrap_or("").trim_matches('"');
+                                    let cmd_path = PathBuf::from(cmd_first);
+                                    if cmd_path.starts_with(app_dir)
+                                        || cmd_path.starts_with(&app_dir_canon)
+                                        || cmd_path == wrapper_path
+                                        || cmd_path == wrapper_canon
+                                        || exec_cmd.contains(&format!("/{}/", slug))
+                                    {
+                                        should_remove = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if should_remove {
+                    let _ = fs::remove_file(&path);
+                    removed_any = true;
+                }
+            }
+        }
+
+        if removed_any || keep_desktop_path.is_none() {
+            let _ = std::process::Command::new("update-desktop-database")
+                .arg(desktop_dir)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .output();
+        }
+    }
+
+    /// Clean up any dead orphaned desktop files in desktop_dir pointing to non-existent AppImages
+    pub fn clean_all_dead_orphans(desktop_dir: &Path, applications_dir: &Path) {
+        if !desktop_dir.exists() {
+            return;
+        }
+
+        let mut removed_any = false;
+        if let Ok(entries) = fs::read_dir(desktop_dir) {
+            for entry in entries.filter_map(|e| e.ok()) {
+                let path = entry.path();
+                if path.extension().and_then(|s| s.to_str()) != Some("desktop") {
+                    continue;
+                }
+
+                if let Ok(content) = fs::read_to_string(&path) {
+                    for line in content.lines() {
+                        let line_trim = line.trim();
+                        if line_trim.starts_with("Exec=") || line_trim.starts_with("TryExec=") {
+                            if let Some((_, val)) = line_trim.split_once('=') {
+                                let exec_cmd = val.trim().trim_matches('"');
+                                let cmd_first = exec_cmd.split_whitespace().next().unwrap_or("").trim_matches('"');
+                                let cmd_path = PathBuf::from(cmd_first);
+                                
+                                // If it points to ~/Applications and ends with .AppImage or .bak, verify existence
+                                if cmd_path.starts_with(applications_dir) {
+                                    if (cmd_path.to_string_lossy().ends_with(".AppImage") || cmd_path.to_string_lossy().ends_with(".bak"))
+                                        && !cmd_path.exists()
+                                    {
+                                        let _ = fs::remove_file(&path);
+                                        removed_any = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if removed_any {
+            let _ = std::process::Command::new("update-desktop-database")
+                .arg(desktop_dir)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .output();
+        }
+    }
 }

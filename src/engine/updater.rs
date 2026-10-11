@@ -623,7 +623,7 @@ impl UpdateEngine {
     where
         F: FnMut(u64, u64, &str),
     {
-        let app_dir = app.appimage_path.parent().unwrap_or(Path::new("."));
+        let app_dir = app.appimage_path.parent().unwrap_or(Path::new(".")).to_path_buf();
         let new_filename = format!("{}-{}.AppImage", app.slug, check.latest_version);
         let new_appimage_path = app_dir.join(&new_filename);
 
@@ -668,6 +668,20 @@ impl UpdateEngine {
         if let Ok(meta) = fs::metadata(&new_appimage_path) {
             app.size_bytes = meta.len();
         }
+
+        // Regenerate wrapper script to ensure latest integration-blocking flags are active
+        let _ = crate::engine::wrapper::WrapperGenerator::generate(app, &app.wrapper_path);
+
+        // Clean any stray desktop entries and ensure primary desktop file is updated
+        let desktop_dir = app.desktop_path.parent().unwrap_or(Path::new("."));
+        crate::engine::desktop::DesktopIntegrator::clean_stray_desktop_entries(
+            desktop_dir,
+            &app.slug,
+            &app_dir,
+            &app.wrapper_path,
+            Some(&app.desktop_path),
+        );
+        let _ = crate::engine::desktop::DesktopIntegrator::generate_desktop_entry(app, &app.desktop_path);
 
         progress_cb(100, 100, "Update successfully applied!");
         Ok(new_appimage_path)

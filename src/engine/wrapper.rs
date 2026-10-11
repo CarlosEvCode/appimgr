@@ -57,6 +57,10 @@ APPIMAGE="{symlink}"
 
 # 1. Environment variables
 export APPIMAGE_SILENT=1
+export DESKTOPINTEGRATION=no
+export SKIP_DESKTOPINTEGRATION=1
+export NO_APPIMAGE_DESKTOPINTEGRATION=1
+export APPIMAGE_SILENT_INSTALL=1
 {env_vars}
 # 2. Configured launch arguments
 EXTRA_FLAGS=(

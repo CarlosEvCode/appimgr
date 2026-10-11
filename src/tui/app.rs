@@ -77,6 +77,24 @@ impl AppState {
             should_quit: false,
             is_checking_updates: false,
         };
+        // Automatically sweep dead desktop orphans (e.g. from past uninstalled apps)
+        crate::engine::desktop::DesktopIntegrator::clean_all_dead_orphans(
+            &app.paths.settings.desktop_dir,
+            &app.paths.settings.applications_dir,
+        );
+
+        // Ensure all registered apps have no duplicate rogue desktop entries
+        for app_entry in &app.registry.apps {
+            let app_dir = app.paths.app_dir(&app_entry.slug);
+            crate::engine::desktop::DesktopIntegrator::clean_stray_desktop_entries(
+                &app.paths.settings.desktop_dir,
+                &app_entry.slug,
+                &app_dir,
+                &app_entry.wrapper_path,
+                Some(&app_entry.desktop_path),
+            );
+        }
+
         app.log("omarchy-appimage ready.");
         Ok(app)
     }

@@ -250,6 +250,9 @@ impl Installer {
         // Generate Wrapper
         WrapperGenerator::generate(&entry, &wrapper_path)?;
 
+        // Clean any duplicate or stray desktop entries before generating
+        DesktopIntegrator::clean_stray_desktop_entries(&paths.settings.desktop_dir, &slug, &app_dir, &wrapper_path, Some(&desktop_path));
+
         // Generate Desktop file
         DesktopIntegrator::generate_desktop_entry(&entry, &desktop_path)?;
 
@@ -266,6 +269,10 @@ impl Installer {
             .remove_by_slug(slug)
             .ok_or_else(|| anyhow!("AppImage '{}' not found in registry", slug))?;
 
+        let app_dir = paths.app_dir(slug);
+
+        // Remove all matching desktop entries including duplicates/internal ones
+        DesktopIntegrator::clean_stray_desktop_entries(&paths.settings.desktop_dir, slug, &app_dir, &entry.wrapper_path, None);
         let _ = fs::remove_file(&entry.desktop_path);
         let _ = fs::remove_file(&entry.wrapper_path);
 
@@ -273,10 +280,15 @@ impl Installer {
             let _ = fs::remove_file(icon);
         }
 
-        let app_dir = paths.app_dir(slug);
-        let _ = fs::remove_dir_all(app_dir);
+        let _ = fs::remove_dir_all(&app_dir);
 
         RegistryStorage::save(&paths.settings.registry_path, &registry)?;
+
+        let _ = std::process::Command::new("update-desktop-database")
+            .arg(&paths.settings.desktop_dir)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output();
 
         Ok(entry)
     }
