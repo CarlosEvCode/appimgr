@@ -15,8 +15,8 @@ pub struct AppImageInspector;
 
 impl AppImageInspector {
     pub fn inspect_file(path: &Path) -> Result<InspectorResult> {
-        let mut file = File::open(path)
-            .with_context(|| format!("Could not open file at {:?}", path))?;
+        let mut file =
+            File::open(path).with_context(|| format!("Could not open file at {:?}", path))?;
 
         let mut header = [0u8; 16];
         let bytes_read = file.read(&mut header).unwrap_or(0);
@@ -74,7 +74,7 @@ impl AppImageInspector {
                         }
                     }
                 }
-                
+
                 let source = if let Some(ref raw) = found_upd {
                     Self::parse_upd_info(raw)
                 } else {
@@ -140,7 +140,8 @@ mod tests {
 
     #[test]
     fn test_parse_gh_releases_zsync() {
-        let raw = "gh-releases-zsync|obsidianmd|obsidian-releases|latest|Obsidian-*x86_64.AppImage.zsync";
+        let raw =
+            "gh-releases-zsync|obsidianmd|obsidian-releases|latest|Obsidian-*x86_64.AppImage.zsync";
         let src = AppImageInspector::parse_upd_info(raw);
         assert_eq!(
             src,

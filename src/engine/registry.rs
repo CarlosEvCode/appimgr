@@ -12,8 +12,8 @@ impl RegistryStorage {
             return Ok(Registry::default());
         }
 
-        let mut file = File::open(path)
-            .with_context(|| format!("Could not open registry at {:?}", path))?;
+        let mut file =
+            File::open(path).with_context(|| format!("Could not open registry at {:?}", path))?;
         let mut content = String::new();
         file.read_to_string(&mut content)?;
 
@@ -39,14 +39,13 @@ impl RegistryStorage {
         let json = serde_json::to_string_pretty(registry)
             .context("Failed to serialize registry to JSON")?;
 
-        let temp_path = path.with_extension("tmp");
-        let mut file = File::create(&temp_path)
-            .with_context(|| format!("Failed to create temporary file {:?}", temp_path))?;
+        let parent = path.parent().expect("registry path always has a parent");
+        let mut file = tempfile::NamedTempFile::new_in(parent)
+            .with_context(|| format!("Failed to create temporary registry next to {:?}", path))?;
         file.write_all(json.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-
-        fs::rename(&temp_path, path)
+        file.as_file().sync_all()?;
+        file.persist(path)
+            .map_err(|error| error.error)
             .with_context(|| format!("Failed to atomically replace registry at {:?}", path))?;
 
         Ok(())

@@ -1,10 +1,10 @@
 mod cli;
 mod config;
-mod models;
 mod engine;
+mod models;
 mod tui;
 
-use anyhow::{anyhow, Result};
+use anyhow::{Result, anyhow};
 use clap::Parser;
 use cli::{Cli, Commands};
 use config::AppPaths;
@@ -45,7 +45,10 @@ async fn main() -> Result<()> {
             match Installer::install(&args.file, options, &paths) {
                 Ok(entry) => {
                     if !args.silent {
-                        println!("✔ Successfully installed '{}' (v{})", entry.name, entry.version);
+                        println!(
+                            "✔ Successfully installed '{}' (v{})",
+                            entry.name, entry.version
+                        );
                         println!("  Launcher: {:?}", entry.wrapper_path);
                         println!("  Desktop:  {:?}", entry.desktop_path);
                     }
@@ -63,11 +66,21 @@ async fn main() -> Result<()> {
             } else if registry.apps.is_empty() {
                 println!("No AppImages currently managed by omarchy-appimage.");
             } else {
-                println!("{:<20} {:<12} {:<15} {:<10}", "NAME", "VERSION", "STATUS", "SLUG");
+                println!(
+                    "{:<20} {:<12} {:<15} {:<10}",
+                    "NAME", "VERSION", "STATUS", "SLUG"
+                );
                 println!("{:-<65}", "");
                 for app in &registry.apps {
-                    let status = if app.update_available { "Update avail" } else { "Up to date" };
-                    println!("{:<20} {:<12} {:<15} {:<10}", app.name, app.version, status, app.slug);
+                    let status = if app.update_available {
+                        "Update avail"
+                    } else {
+                        "Up to date"
+                    };
+                    println!(
+                        "{:<20} {:<12} {:<15} {:<10}",
+                        app.name, app.version, status, app.slug
+                    );
                 }
             }
         }
@@ -83,7 +96,13 @@ async fn main() -> Result<()> {
                 println!("{:-<95}", "");
                 for item in &discovered {
                     let size_mb = item.size_bytes as f64 / 1_048_576.0;
-                    println!("{:<36} {:>8.1} MB  {:<35} {}", item.status_label, size_mb, item.filename, item.path.to_string_lossy());
+                    println!(
+                        "{:<36} {:>8.1} MB  {:<35} {}",
+                        item.status_label,
+                        size_mb,
+                        item.filename,
+                        item.path.to_string_lossy()
+                    );
                 }
             }
         }
@@ -129,7 +148,12 @@ async fn main() -> Result<()> {
             let mut results = Vec::new();
 
             let apps_to_check: Vec<usize> = if let Some(ref slug) = args.slug {
-                registry.apps.iter().position(|a| &a.slug == slug).into_iter().collect()
+                registry
+                    .apps
+                    .iter()
+                    .position(|a| &a.slug == slug)
+                    .into_iter()
+                    .collect()
             } else {
                 (0..registry.apps.len()).collect()
             };
@@ -142,7 +166,10 @@ async fn main() -> Result<()> {
                         app.latest_version = Some(res.latest_version.clone());
                         if !args.json {
                             if res.update_available {
-                                println!("↑ {} : update available (v{} -> v{})", app.name, app.version, res.latest_version);
+                                println!(
+                                    "↑ {} : update available (v{} -> v{})",
+                                    app.name, app.version, res.latest_version
+                                );
                             } else {
                                 println!("● {} : up to date (v{})", app.name, app.version);
                             }
@@ -182,18 +209,30 @@ async fn main() -> Result<()> {
                     match UpdateEngine::check_update(&app).await {
                         Ok(check) => {
                             if check.update_available {
-                                println!("Applying update for {} (v{} -> v{})...", app.name, app.version, check.latest_version);
-                                match UpdateEngine::perform_update(&mut app, &check, |down, total, msg| {
-                                    if total > 0 {
-                                        print!("\r[{:>3}%] {}", (down * 100 / total), msg);
-                                    } else {
-                                        print!("\r{}", msg);
-                                    }
-                                    use std::io::Write;
-                                    std::io::stdout().flush().ok();
-                                }).await {
+                                println!(
+                                    "Applying update for {} (v{} -> v{})...",
+                                    app.name, app.version, check.latest_version
+                                );
+                                match UpdateEngine::perform_update(
+                                    &mut app,
+                                    &check,
+                                    |down, total, msg| {
+                                        if total > 0 {
+                                            print!("\r[{:>3}%] {}", (down * 100 / total), msg);
+                                        } else {
+                                            print!("\r{}", msg);
+                                        }
+                                        use std::io::Write;
+                                        std::io::stdout().flush().ok();
+                                    },
+                                )
+                                .await
+                                {
                                     Ok(_) => {
-                                        println!("\n✔ Successfully updated {} to v{}", app.name, app.version);
+                                        println!(
+                                            "\n✔ Successfully updated {} to v{}",
+                                            app.name, app.version
+                                        );
                                         registry.apps[pos] = app;
                                     }
                                     Err(e) => {
@@ -215,28 +254,27 @@ async fn main() -> Result<()> {
 
             RegistryStorage::save(&paths.settings.registry_path, &registry)?;
         }
-        Some(Commands::Remove(args)) => {
-            match Installer::uninstall(&args.slug, &paths) {
-                Ok(entry) => {
-                    println!("✔ Successfully uninstalled and removed '{}'", entry.name);
-                }
-                Err(e) => {
-                    eprintln!("❌ Uninstallation failed: {}", e);
-                    process::exit(1);
-                }
+        Some(Commands::Remove(args)) => match Installer::uninstall(&args.slug, &paths) {
+            Ok(entry) => {
+                println!("✔ Successfully uninstalled and removed '{}'", entry.name);
             }
-        }
-        Some(Commands::Rollback(args)) => {
-            match Installer::rollback(&args.slug, &paths) {
-                Ok(entry) => {
-                    println!("✔ Successfully rolled back '{}' to v{}", entry.name, entry.version);
-                }
-                Err(e) => {
-                    eprintln!("❌ Rollback failed: {}", e);
-                    process::exit(1);
-                }
+            Err(e) => {
+                eprintln!("❌ Uninstallation failed: {}", e);
+                process::exit(1);
             }
-        }
+        },
+        Some(Commands::Rollback(args)) => match Installer::rollback(&args.slug, &paths) {
+            Ok(entry) => {
+                println!(
+                    "✔ Successfully rolled back '{}' to v{}",
+                    entry.name, entry.version
+                );
+            }
+            Err(e) => {
+                eprintln!("❌ Rollback failed: {}", e);
+                process::exit(1);
+            }
+        },
     }
 
     Ok(())

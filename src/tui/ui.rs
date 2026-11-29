@@ -1,13 +1,11 @@
 use crate::models::UpdateSource;
 use crate::tui::app::{ActiveModal, AppState};
 use ratatui::{
+    Frame,
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Modifier, Style},
     text::{Line, Span},
-    widgets::{
-        Block, BorderType, Borders, Clear, Gauge, List, ListItem, Paragraph, Wrap,
-    },
-    Frame,
+    widgets::{Block, BorderType, Borders, Clear, Gauge, List, ListItem, Paragraph, Wrap},
 };
 
 pub fn draw(f: &mut Frame, state: &AppState) {
@@ -55,8 +53,27 @@ pub fn draw(f: &mut Frame, state: &AppState) {
                 state,
             );
         }
-        ActiveModal::UpdateProgress { title, progress_pct, status_msg, downloaded_bytes, total_bytes, is_done, error } => {
-            draw_update_modal(f, size, title, *progress_pct, status_msg, *downloaded_bytes, *total_bytes, *is_done, error.as_deref(), state);
+        ActiveModal::UpdateProgress {
+            title,
+            progress_pct,
+            status_msg,
+            downloaded_bytes,
+            total_bytes,
+            is_done,
+            error,
+        } => {
+            draw_update_modal(
+                f,
+                size,
+                title,
+                *progress_pct,
+                status_msg,
+                *downloaded_bytes,
+                *total_bytes,
+                *is_done,
+                error.as_deref(),
+                state,
+            );
         }
         ActiveModal::Config {
             app_slug,
@@ -82,7 +99,10 @@ pub fn draw(f: &mut Frame, state: &AppState) {
                 state,
             );
         }
-        ActiveModal::ConfirmDelete { app_slug: _, app_name } => {
+        ActiveModal::ConfirmDelete {
+            app_slug: _,
+            app_name,
+        } => {
             draw_confirm_delete_modal(f, size, app_name, state);
         }
         ActiveModal::None => {}
@@ -92,7 +112,10 @@ pub fn draw(f: &mut Frame, state: &AppState) {
 fn draw_header(f: &mut Frame, area: Rect, state: &AppState) {
     let t = &state.theme;
     let title_spans = vec![
-        Span::styled(" Omarchy AppImage Manager ", Style::default().fg(t.accent).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            " Omarchy AppImage Manager ",
+            Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
+        ),
         Span::styled("v0.1.0", Style::default().fg(t.muted)),
     ];
 
@@ -105,7 +128,10 @@ fn draw_header(f: &mut Frame, area: Rect, state: &AppState) {
     };
 
     let right_spans = vec![
-        Span::styled(filter_text, Style::default().fg(t.yellow).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            filter_text,
+            Style::default().fg(t.yellow).add_modifier(Modifier::BOLD),
+        ),
         Span::styled(" [?] Help ", Style::default().fg(t.magenta)),
         Span::styled(" [q] Quit ", Style::default().fg(t.red)),
     ];
@@ -120,9 +146,15 @@ fn draw_header(f: &mut Frame, area: Rect, state: &AppState) {
 
     f.render_widget(header_block, area);
 
-    let inner = area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 });
+    let inner = area.inner(ratatui::layout::Margin {
+        horizontal: 1,
+        vertical: 0,
+    });
     f.render_widget(Paragraph::new(line).alignment(Alignment::Left), inner);
-    f.render_widget(Paragraph::new(right_line).alignment(Alignment::Right), inner);
+    f.render_widget(
+        Paragraph::new(right_line).alignment(Alignment::Right),
+        inner,
+    );
 }
 
 fn draw_main_content(f: &mut Frame, area: Rect, state: &AppState) {
@@ -146,7 +178,10 @@ fn draw_app_list(f: &mut Frame, area: Rect, state: &AppState) {
         .map(|(i, app)| {
             let is_selected = i == state.selected_index;
             let bullet = if app.update_available {
-                Span::styled(" ↑ ", Style::default().fg(t.yellow).add_modifier(Modifier::BOLD))
+                Span::styled(
+                    " ↑ ",
+                    Style::default().fg(t.yellow).add_modifier(Modifier::BOLD),
+                )
             } else {
                 Span::styled(" ● ", Style::default().fg(t.green))
             };
@@ -160,33 +195,49 @@ fn draw_app_list(f: &mut Frame, area: Rect, state: &AppState) {
                 },
             );
 
-            let ver_text = if app.version.trim().is_empty() || app.version.to_lowercase() == "unknown" {
-                "-".to_string()
-            } else if app.version.starts_with('v') || app.version.starts_with('V') {
-                app.version.clone()
-            } else if app.version.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
-                format!("v{}", app.version)
-            } else {
-                app.version.clone()
-            };
+            let ver_text =
+                if app.version.trim().is_empty() || app.version.to_lowercase() == "unknown" {
+                    "-".to_string()
+                } else if app.version.starts_with('v') || app.version.starts_with('V') {
+                    app.version.clone()
+                } else if app
+                    .version
+                    .chars()
+                    .next()
+                    .map(|c| c.is_ascii_digit())
+                    .unwrap_or(false)
+                {
+                    format!("v{}", app.version)
+                } else {
+                    app.version.clone()
+                };
 
-            let ver_span = Span::styled(
-                format!("{:<10}", ver_text),
-                Style::default().fg(t.dark_fg),
-            );
+            let ver_span =
+                Span::styled(format!("{:<10}", ver_text), Style::default().fg(t.dark_fg));
 
             let status_badge = if app.update_available {
                 if let Some(ref lat) = app.latest_version {
                     let lat_str = if lat.starts_with('v') || lat.starts_with('V') {
                         lat.clone()
-                    } else if lat.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+                    } else if lat
+                        .chars()
+                        .next()
+                        .map(|c| c.is_ascii_digit())
+                        .unwrap_or(false)
+                    {
                         format!("v{}", lat)
                     } else {
                         lat.clone()
                     };
-                    Span::styled(format!(" → {}", lat_str), Style::default().fg(t.yellow).add_modifier(Modifier::BOLD))
+                    Span::styled(
+                        format!(" → {}", lat_str),
+                        Style::default().fg(t.yellow).add_modifier(Modifier::BOLD),
+                    )
                 } else {
-                    Span::styled(" [Update]", Style::default().fg(t.yellow).add_modifier(Modifier::BOLD))
+                    Span::styled(
+                        " [Update]",
+                        Style::default().fg(t.yellow).add_modifier(Modifier::BOLD),
+                    )
                 }
             } else {
                 Span::raw("")
@@ -224,8 +275,12 @@ fn draw_app_details(f: &mut Frame, area: Rect, state: &AppState) {
     let (title, content) = if let Some(app) = selected {
         let size_mb = app.size_bytes as f64 / 1_048_576.0;
         let update_src_str = match &app.update_source {
-            UpdateSource::GithubZsync { owner, repo, .. } => format!("GitHub zsync ({}/{})", owner, repo),
-            UpdateSource::GithubRelease { host, owner, repo, .. } => {
+            UpdateSource::GithubZsync { owner, repo, .. } => {
+                format!("GitHub zsync ({}/{})", owner, repo)
+            }
+            UpdateSource::GithubRelease {
+                host, owner, repo, ..
+            } => {
                 if let Some(h) = host {
                     format!("{} ({}/{})", h, owner, repo)
                 } else {
@@ -237,11 +292,18 @@ fn draw_app_details(f: &mut Frame, area: Rect, state: &AppState) {
             UpdateSource::None => "None (Manual / Static)".to_string(),
         };
 
-        let clean_ver = if app.version.trim().is_empty() || app.version.to_lowercase() == "unknown" {
+        let clean_ver = if app.version.trim().is_empty() || app.version.to_lowercase() == "unknown"
+        {
             "latest".to_string()
         } else if app.version.starts_with('v') || app.version.starts_with('V') {
             app.version.clone()
-        } else if app.version.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+        } else if app
+            .version
+            .chars()
+            .next()
+            .map(|c| c.is_ascii_digit())
+            .unwrap_or(false)
+        {
             format!("v{}", app.version)
         } else {
             app.version.clone()
@@ -251,7 +313,12 @@ fn draw_app_details(f: &mut Frame, area: Rect, state: &AppState) {
             let lat = app.latest_version.as_deref().unwrap_or("Newer");
             let lat_clean = if lat.starts_with('v') || lat.starts_with('V') {
                 lat.to_string()
-            } else if lat.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+            } else if lat
+                .chars()
+                .next()
+                .map(|c| c.is_ascii_digit())
+                .unwrap_or(false)
+            {
                 format!("v{}", lat)
             } else {
                 lat.to_string()
@@ -261,16 +328,21 @@ fn draw_app_details(f: &mut Frame, area: Rect, state: &AppState) {
                 format!("Update Available (→ {})", lat_clean),
             )
         } else {
-            (
-                Style::default().fg(t.green),
-                "✔ Up to date".to_string(),
-            )
+            (Style::default().fg(t.green), "✔ Up to date".to_string())
         };
 
         let lines = vec![
             Line::from(vec![
-                Span::styled("Name:           ", Style::default().fg(t.cyan).add_modifier(Modifier::BOLD)),
-                Span::styled(&app.name, Style::default().fg(t.bright_fg).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    "Name:           ",
+                    Style::default().fg(t.cyan).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    &app.name,
+                    Style::default()
+                        .fg(t.bright_fg)
+                        .add_modifier(Modifier::BOLD),
+                ),
             ]),
             Line::from(vec![
                 Span::styled("Version:        ", Style::default().fg(t.cyan)),
@@ -282,7 +354,10 @@ fn draw_app_details(f: &mut Frame, area: Rect, state: &AppState) {
             ]),
             Line::from(vec![
                 Span::styled("Size:           ", Style::default().fg(t.cyan)),
-                Span::styled(format!("{:.1} MB", size_mb), Style::default().fg(t.foreground)),
+                Span::styled(
+                    format!("{:.1} MB", size_mb),
+                    Style::default().fg(t.foreground),
+                ),
             ]),
             Line::from(vec![
                 Span::styled("Update Source:  ", Style::default().fg(t.cyan)),
@@ -290,15 +365,24 @@ fn draw_app_details(f: &mut Frame, area: Rect, state: &AppState) {
             ]),
             Line::from(vec![
                 Span::styled("AppImage:       ", Style::default().fg(t.cyan)),
-                Span::styled(app.appimage_path.to_string_lossy(), Style::default().fg(t.dark_fg)),
+                Span::styled(
+                    app.appimage_path.to_string_lossy(),
+                    Style::default().fg(t.dark_fg),
+                ),
             ]),
             Line::from(vec![
                 Span::styled("Binary Wrapper: ", Style::default().fg(t.cyan)),
-                Span::styled(app.wrapper_path.to_string_lossy(), Style::default().fg(t.dark_fg)),
+                Span::styled(
+                    app.wrapper_path.to_string_lossy(),
+                    Style::default().fg(t.dark_fg),
+                ),
             ]),
             Line::from(vec![
                 Span::styled("Desktop Entry:  ", Style::default().fg(t.cyan)),
-                Span::styled(app.desktop_path.to_string_lossy(), Style::default().fg(t.dark_fg)),
+                Span::styled(
+                    app.desktop_path.to_string_lossy(),
+                    Style::default().fg(t.dark_fg),
+                ),
             ]),
             Line::from(vec![
                 Span::styled("Categories:     ", Style::default().fg(t.cyan)),
@@ -307,30 +391,57 @@ fn draw_app_details(f: &mut Frame, area: Rect, state: &AppState) {
             Line::from(vec![
                 Span::styled("Launch Flags:   ", Style::default().fg(t.cyan)),
                 Span::styled(
-                    if app.exec_args.is_empty() { "(none)".to_string() } else { app.exec_args.join(" ") },
-                    if app.exec_args.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.magenta) },
+                    if app.exec_args.is_empty() {
+                        "(none)".to_string()
+                    } else {
+                        app.exec_args.join(" ")
+                    },
+                    if app.exec_args.is_empty() {
+                        Style::default().fg(t.dark_fg)
+                    } else {
+                        Style::default().fg(t.magenta)
+                    },
                 ),
             ]),
             Line::from(""),
+            Line::from(vec![Span::styled(
+                "─ Quick Actions ─────────────────────────",
+                Style::default().fg(t.muted),
+            )]),
             Line::from(vec![
-                Span::styled("─ Quick Actions ─────────────────────────", Style::default().fg(t.muted)),
-            ]),
-            Line::from(vec![
-                Span::styled(" [Enter] ", Style::default().fg(t.green).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    " [Enter] ",
+                    Style::default().fg(t.green).add_modifier(Modifier::BOLD),
+                ),
                 Span::styled("Run Application       ", Style::default().fg(t.foreground)),
-                Span::styled(" [u] ", Style::default().fg(t.yellow).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    " [u] ",
+                    Style::default().fg(t.yellow).add_modifier(Modifier::BOLD),
+                ),
                 Span::styled("Check / Update App", Style::default().fg(t.foreground)),
             ]),
             Line::from(vec![
-                Span::styled(" [c]     ", Style::default().fg(t.cyan).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    " [c]     ",
+                    Style::default().fg(t.cyan).add_modifier(Modifier::BOLD),
+                ),
                 Span::styled("Config & Source       ", Style::default().fg(t.foreground)),
-                Span::styled(" [d] ", Style::default().fg(t.magenta).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    " [d] ",
+                    Style::default().fg(t.magenta).add_modifier(Modifier::BOLD),
+                ),
                 Span::styled("Rollback (.bak)", Style::default().fg(t.foreground)),
             ]),
             Line::from(vec![
-                Span::styled(" [x]     ", Style::default().fg(t.red).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    " [x]     ",
+                    Style::default().fg(t.red).add_modifier(Modifier::BOLD),
+                ),
                 Span::styled("Uninstall             ", Style::default().fg(t.foreground)),
-                Span::styled(" [r] ", Style::default().fg(t.blue).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    " [r] ",
+                    Style::default().fg(t.blue).add_modifier(Modifier::BOLD),
+                ),
                 Span::styled("Reload State", Style::default().fg(t.foreground)),
             ]),
         ];
@@ -352,7 +463,9 @@ fn draw_app_details(f: &mut Frame, area: Rect, state: &AppState) {
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(t.accent));
 
-    let paragraph = Paragraph::new(content).block(block).wrap(Wrap { trim: true });
+    let paragraph = Paragraph::new(content)
+        .block(block)
+        .wrap(Wrap { trim: true });
     f.render_widget(paragraph, area);
 }
 
@@ -369,10 +482,12 @@ fn draw_activity_log(f: &mut Frame, area: Rect, state: &AppState) {
         .iter()
         .rev()
         .take(2)
-        .map(|(msg, _)| Line::from(vec![
-            Span::styled("» ", Style::default().fg(t.accent)),
-            Span::styled(msg, Style::default().fg(t.foreground)),
-        ]))
+        .map(|(msg, _)| {
+            Line::from(vec![
+                Span::styled("» ", Style::default().fg(t.accent)),
+                Span::styled(msg, Style::default().fg(t.foreground)),
+            ])
+        })
         .collect();
 
     let p = Paragraph::new(log_lines).block(block);
@@ -430,13 +545,19 @@ fn draw_help_modal(f: &mut Frame, area: Rect, state: &AppState) {
         .border_style(Style::default().fg(t.accent));
 
     let content = vec![
-        Line::from(vec![Span::styled("Navigation & Selection:", Style::default().fg(t.yellow).add_modifier(Modifier::BOLD))]),
+        Line::from(vec![Span::styled(
+            "Navigation & Selection:",
+            Style::default().fg(t.yellow).add_modifier(Modifier::BOLD),
+        )]),
         Line::from("  j / ↓       Move selection down"),
         Line::from("  k / ↑       Move selection up"),
         Line::from("  /           Fuzzy search filter"),
         Line::from("  Enter       Launch selected AppImage"),
         Line::from(""),
-        Line::from(vec![Span::styled("Management & Operations:", Style::default().fg(t.yellow).add_modifier(Modifier::BOLD))]),
+        Line::from(vec![Span::styled(
+            "Management & Operations:",
+            Style::default().fg(t.yellow).add_modifier(Modifier::BOLD),
+        )]),
         Line::from("  a           Add / Integrate new AppImage (auto-scanner)"),
         Line::from("  u           Check & update selected application"),
         Line::from("  U           Check & update all outdated applications"),
@@ -447,7 +568,9 @@ fn draw_help_modal(f: &mut Frame, area: Rect, state: &AppState) {
         Line::from("  Esc / q     Close dialog or quit"),
     ];
 
-    let p = Paragraph::new(content).block(block).wrap(Wrap { trim: true });
+    let p = Paragraph::new(content)
+        .block(block)
+        .wrap(Wrap { trim: true });
     f.render_widget(p, modal_area);
 }
 
@@ -476,17 +599,29 @@ fn draw_install_modal(
     if let Some(meta) = preview_data {
         // Confirmation / Inspection Preview Screen
         let mut lines = vec![
-            Line::from(vec![
-                Span::styled("AppImage Details & Integration Plan", Style::default().fg(t.green).add_modifier(Modifier::BOLD)),
-            ]),
+            Line::from(vec![Span::styled(
+                "AppImage Details & Integration Plan",
+                Style::default().fg(t.green).add_modifier(Modifier::BOLD),
+            )]),
             Line::from(""),
             Line::from(vec![
-                Span::styled("  Application:    ", Style::default().fg(t.cyan).add_modifier(Modifier::BOLD)),
-                Span::styled(&meta.name, Style::default().fg(t.bright_fg).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    "  Application:    ",
+                    Style::default().fg(t.cyan).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    &meta.name,
+                    Style::default()
+                        .fg(t.bright_fg)
+                        .add_modifier(Modifier::BOLD),
+                ),
             ]),
             Line::from(vec![
                 Span::styled("  Version:        ", Style::default().fg(t.cyan)),
-                Span::styled(meta.version.as_deref().unwrap_or("1.0.0"), Style::default().fg(t.green)),
+                Span::styled(
+                    meta.version.as_deref().unwrap_or("1.0.0"),
+                    Style::default().fg(t.green),
+                ),
             ]),
             Line::from(vec![
                 Span::styled("  Identifier:     ", Style::default().fg(t.cyan)),
@@ -494,24 +629,39 @@ fn draw_install_modal(
             ]),
             Line::from(vec![
                 Span::styled("  Categories:     ", Style::default().fg(t.cyan)),
-                Span::styled(meta.categories.join(", "), Style::default().fg(t.foreground)),
+                Span::styled(
+                    meta.categories.join(", "),
+                    Style::default().fg(t.foreground),
+                ),
             ]),
             Line::from(""),
             Line::from(vec![
                 Span::styled("  Target Folder:  ", Style::default().fg(t.cyan)),
-                Span::styled(format!("~/Applications/{}/", meta.slug), Style::default().fg(t.dark_fg)),
+                Span::styled(
+                    format!("~/Applications/{}/", meta.slug),
+                    Style::default().fg(t.dark_fg),
+                ),
             ]),
             Line::from(vec![
                 Span::styled("  Launcher (bin): ", Style::default().fg(t.cyan)),
-                Span::styled(format!("~/.local/bin/{}", meta.slug), Style::default().fg(t.dark_fg)),
+                Span::styled(
+                    format!("~/.local/bin/{}", meta.slug),
+                    Style::default().fg(t.dark_fg),
+                ),
             ]),
             Line::from(vec![
                 Span::styled("  Desktop Entry:  ", Style::default().fg(t.cyan)),
-                Span::styled(format!("~/.local/share/applications/{}.desktop", meta.slug), Style::default().fg(t.dark_fg)),
+                Span::styled(
+                    format!("~/.local/share/applications/{}.desktop", meta.slug),
+                    Style::default().fg(t.dark_fg),
+                ),
             ]),
             Line::from(""),
             Line::from(vec![
-                Span::styled(" [Enter] ", Style::default().fg(t.green).add_modifier(Modifier::BOLD)),
+                Span::styled(
+                    " [Enter] ",
+                    Style::default().fg(t.green).add_modifier(Modifier::BOLD),
+                ),
                 Span::styled("Install & Integrate    ", Style::default().fg(t.foreground)),
                 Span::styled(" [Esc / Backspace] ", Style::default().fg(t.red)),
                 Span::styled("Back", Style::default().fg(t.foreground)),
@@ -519,9 +669,13 @@ fn draw_install_modal(
         ];
 
         if let Some(err) = preview_error {
-            lines.insert(2, Line::from(vec![
-                Span::styled(format!("❌ Error: {}", err), Style::default().fg(t.red)),
-            ]));
+            lines.insert(
+                2,
+                Line::from(vec![Span::styled(
+                    format!("❌ Error: {}", err),
+                    Style::default().fg(t.red),
+                )]),
+            );
         }
 
         let p = Paragraph::new(lines).block(block).wrap(Wrap { trim: true });
@@ -544,19 +698,21 @@ fn draw_install_modal(
     f.render_widget(block, modal_area);
 
     // Subtitle
-    let subtitle = Line::from(vec![
-        Span::styled(
-            format!("Auto-detected {} AppImage(s) on your system:", discovered_files.len()),
-            Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
+    let subtitle = Line::from(vec![Span::styled(
+        format!(
+            "Auto-detected {} AppImage(s) on your system:",
+            discovered_files.len()
         ),
-    ]);
+        Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
+    )]);
     f.render_widget(Paragraph::new(subtitle), inner_chunks[0]);
 
     // List of Discovered AppImages
     let items: Vec<ListItem> = if discovered_files.is_empty() {
-        vec![ListItem::new(Line::from(vec![
-            Span::styled("  No AppImages found in ~/Downloads, ~/Applications, ~/Desktop, /tmp.", Style::default().fg(t.muted)),
-        ]))]
+        vec![ListItem::new(Line::from(vec![Span::styled(
+            "  No AppImages found in ~/Downloads, ~/Applications, ~/Desktop, /tmp.",
+            Style::default().fg(t.muted),
+        )]))]
     } else {
         discovered_files
             .iter()
@@ -566,11 +722,17 @@ fn draw_install_modal(
                 let size_mb = item.size_bytes as f64 / 1_048_576.0;
 
                 let icon = if item.is_upgrade {
-                    Span::styled("  ▲ ", Style::default().fg(t.yellow).add_modifier(Modifier::BOLD))
+                    Span::styled(
+                        "  ▲ ",
+                        Style::default().fg(t.yellow).add_modifier(Modifier::BOLD),
+                    )
                 } else if item.is_installed {
                     Span::styled("  ● ", Style::default().fg(t.green))
                 } else {
-                    Span::styled("  ✦ ", Style::default().fg(t.accent).add_modifier(Modifier::BOLD))
+                    Span::styled(
+                        "  ✦ ",
+                        Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
+                    )
                 };
 
                 let name_span = Span::styled(
@@ -597,10 +759,7 @@ fn draw_install_modal(
                     Style::default().fg(t.cyan)
                 };
 
-                let status_badge = Span::styled(
-                    format!("{} ", item.status_label),
-                    status_style,
-                );
+                let status_badge = Span::styled(format!("{} ", item.status_label), status_style);
 
                 let line = Line::from(vec![icon, name_span, size_span, status_badge]);
                 let mut li = ListItem::new(line);
@@ -646,26 +805,41 @@ fn draw_install_modal(
         });
 
     let cursor = if is_manual_mode { "_" } else { "" };
-    let input_text = Line::from(vec![
-        Span::styled(format!(" > {}{}", search_or_manual_path, cursor), Style::default().fg(t.yellow)),
-    ]);
-    f.render_widget(Paragraph::new(input_text).block(input_block), inner_chunks[2]);
+    let input_text = Line::from(vec![Span::styled(
+        format!(" > {}{}", search_or_manual_path, cursor),
+        Style::default().fg(t.yellow),
+    )]);
+    f.render_widget(
+        Paragraph::new(input_text).block(input_block),
+        inner_chunks[2],
+    );
 
     // Footer actions
     let footer = if preview_loading {
-        Line::from(vec![Span::styled("⏳ Inspecting ELF and extracting metadata...", Style::default().fg(t.yellow))])
+        Line::from(vec![Span::styled(
+            "⏳ Inspecting ELF and extracting metadata...",
+            Style::default().fg(t.yellow),
+        )])
     } else if let Some(err) = preview_error {
-        Line::from(vec![Span::styled(format!("❌ Error: {}", err), Style::default().fg(t.red))])
+        Line::from(vec![Span::styled(
+            format!("❌ Error: {}", err),
+            Style::default().fg(t.red),
+        )])
     } else if is_manual_mode {
-        Line::from(vec![
-            Span::styled("[Enter] Confirm Path  •  [Tab / Esc] Back to List", Style::default().fg(t.dark_fg)),
-        ])
+        Line::from(vec![Span::styled(
+            "[Enter] Confirm Path  •  [Tab / Esc] Back to List",
+            Style::default().fg(t.dark_fg),
+        )])
     } else {
-        Line::from(vec![
-            Span::styled("[j/k / ↑/↓] Select  •  [Enter] Inspect & Add  •  [m] Type Path  •  [Esc] Cancel", Style::default().fg(t.dark_fg)),
-        ])
+        Line::from(vec![Span::styled(
+            "[j/k / ↑/↓] Select  •  [Enter] Inspect & Add  •  [m] Type Path  •  [Esc] Cancel",
+            Style::default().fg(t.dark_fg),
+        )])
     };
-    f.render_widget(Paragraph::new(footer).alignment(Alignment::Center), inner_chunks[3]);
+    f.render_widget(
+        Paragraph::new(footer).alignment(Alignment::Center),
+        inner_chunks[3],
+    );
 }
 
 fn draw_update_modal(
@@ -704,14 +878,25 @@ fn draw_update_modal(
     f.render_widget(block, modal_area);
 
     let status_line = if let Some(err) = error {
-        Line::from(vec![Span::styled(format!("Error: {}", err), Style::default().fg(t.red))])
+        Line::from(vec![Span::styled(
+            format!("Error: {}", err),
+            Style::default().fg(t.red),
+        )])
     } else {
-        Line::from(vec![Span::styled(status_msg, Style::default().fg(t.bright_fg))])
+        Line::from(vec![Span::styled(
+            status_msg,
+            Style::default().fg(t.bright_fg),
+        )])
     };
     f.render_widget(Paragraph::new(status_line), layout[0]);
 
     let gauge = Gauge::default()
-        .block(Block::default().borders(Borders::ALL).border_type(BorderType::Rounded).border_style(Style::default().fg(t.muted)))
+        .block(
+            Block::default()
+                .borders(Borders::ALL)
+                .border_type(BorderType::Rounded)
+                .border_style(Style::default().fg(t.muted)),
+        )
         .gauge_style(Style::default().fg(t.green).bg(t.selection_bg))
         .percent(progress_pct.min(100));
     f.render_widget(gauge, layout[1]);
@@ -722,14 +907,28 @@ fn draw_update_modal(
         total_bytes as f64 / 1_048_576.0,
         if is_done { "Finished" } else { "In Progress" }
     );
-    f.render_widget(Paragraph::new(stats_str).style(Style::default().fg(t.foreground)).alignment(Alignment::Center), layout[2]);
+    f.render_widget(
+        Paragraph::new(stats_str)
+            .style(Style::default().fg(t.foreground))
+            .alignment(Alignment::Center),
+        layout[2],
+    );
 
     let footer = if is_done || error.is_some() {
-        Line::from(vec![Span::styled("Press [Enter] or [Esc] to Close", Style::default().fg(t.accent).add_modifier(Modifier::BOLD))])
+        Line::from(vec![Span::styled(
+            "Press [Enter] or [Esc] to Close",
+            Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
+        )])
     } else {
-        Line::from(vec![Span::styled("Downloading update chunks...", Style::default().fg(t.dark_fg))])
+        Line::from(vec![Span::styled(
+            "Downloading update chunks...",
+            Style::default().fg(t.dark_fg),
+        )])
     };
-    f.render_widget(Paragraph::new(footer).alignment(Alignment::Center), layout[3]);
+    f.render_widget(
+        Paragraph::new(footer).alignment(Alignment::Center),
+        layout[3],
+    );
 }
 
 fn draw_config_modal(
@@ -773,12 +972,20 @@ fn draw_config_modal(
     };
 
     let mut lines = vec![
-        Line::from(vec![
-            Span::styled("─ Update Source ─────────────────────────────────────", Style::default().fg(t.muted)),
-        ]),
+        Line::from(vec![Span::styled(
+            "─ Update Source ─────────────────────────────────────",
+            Style::default().fg(t.muted),
+        )]),
         Line::from(vec![
             Span::styled("  Update Mode:        ", sel(0)),
-            Span::styled(format!("◄ {} ►", current_source_name), if selected_field == 0 { Style::default().fg(t.yellow).add_modifier(Modifier::BOLD) } else { Style::default().fg(t.accent) }),
+            Span::styled(
+                format!("◄ {} ►", current_source_name),
+                if selected_field == 0 {
+                    Style::default().fg(t.yellow).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(t.accent)
+                },
+            ),
         ]),
     ];
 
@@ -788,19 +995,56 @@ fn draw_config_modal(
         // GitHub / Custom Forge Releases
         lines.push(Line::from(vec![
             Span::styled("  Git Repo / Forge:   ", sel(1)),
-            Span::styled(if github_repo.is_empty() { "owner/repo or host/owner/repo" } else { github_repo }, if github_repo.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
-            if selected_field == 1 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
+            Span::styled(
+                if github_repo.is_empty() {
+                    "owner/repo or host/owner/repo"
+                } else {
+                    github_repo
+                },
+                if github_repo.is_empty() {
+                    Style::default().fg(t.dark_fg)
+                } else {
+                    Style::default().fg(t.yellow)
+                },
+            ),
+            if selected_field == 1 {
+                Span::styled("_", Style::default().fg(t.yellow))
+            } else {
+                Span::raw("")
+            },
         ]));
 
         lines.push(Line::from(vec![
             Span::styled("  Release Channel:    ", sel(2)),
-            Span::styled(channel.display_name(), if selected_field == 2 { Style::default().fg(t.yellow).add_modifier(Modifier::BOLD) } else { Style::default().fg(t.cyan) }),
+            Span::styled(
+                channel.display_name(),
+                if selected_field == 2 {
+                    Style::default().fg(t.yellow).add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(t.cyan)
+                },
+            ),
         ]));
 
         lines.push(Line::from(vec![
             Span::styled("  Asset Pattern:      ", sel(3)),
-            Span::styled(if asset_pattern.is_empty() { "Auto-detect" } else { asset_pattern }, if asset_pattern.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
-            if selected_field == 3 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
+            Span::styled(
+                if asset_pattern.is_empty() {
+                    "Auto-detect"
+                } else {
+                    asset_pattern
+                },
+                if asset_pattern.is_empty() {
+                    Style::default().fg(t.dark_fg)
+                } else {
+                    Style::default().fg(t.yellow)
+                },
+            ),
+            if selected_field == 3 {
+                Span::styled("_", Style::default().fg(t.yellow))
+            } else {
+                Span::raw("")
+            },
         ]));
 
         arg_field_idx = 4;
@@ -808,8 +1052,23 @@ fn draw_config_modal(
         // Direct URL
         lines.push(Line::from(vec![
             Span::styled("  Download URL:       ", sel(1)),
-            Span::styled(if direct_url.is_empty() { "https://example.com/app.AppImage" } else { direct_url }, if direct_url.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.yellow) }),
-            if selected_field == 1 { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
+            Span::styled(
+                if direct_url.is_empty() {
+                    "https://example.com/app.AppImage"
+                } else {
+                    direct_url
+                },
+                if direct_url.is_empty() {
+                    Style::default().fg(t.dark_fg)
+                } else {
+                    Style::default().fg(t.yellow)
+                },
+            ),
+            if selected_field == 1 {
+                Span::styled("_", Style::default().fg(t.yellow))
+            } else {
+                Span::raw("")
+            },
         ]));
 
         arg_field_idx = 2;
@@ -818,20 +1077,37 @@ fn draw_config_modal(
     }
 
     lines.push(Line::from(""));
-    lines.push(Line::from(vec![
-        Span::styled("─ Launch Configuration ───────────────────────────────", Style::default().fg(t.muted)),
-    ]));
+    lines.push(Line::from(vec![Span::styled(
+        "─ Launch Configuration ───────────────────────────────",
+        Style::default().fg(t.muted),
+    )]));
 
     lines.push(Line::from(vec![
         Span::styled("  Launch Arguments:   ", sel(arg_field_idx)),
-        Span::styled(if extra_args.is_empty() { "(none)" } else { extra_args }, if extra_args.is_empty() { Style::default().fg(t.dark_fg) } else { Style::default().fg(t.magenta) }),
-        if selected_field == arg_field_idx { Span::styled("_", Style::default().fg(t.yellow)) } else { Span::raw("") },
+        Span::styled(
+            if extra_args.is_empty() {
+                "(none)"
+            } else {
+                extra_args
+            },
+            if extra_args.is_empty() {
+                Style::default().fg(t.dark_fg)
+            } else {
+                Style::default().fg(t.magenta)
+            },
+        ),
+        if selected_field == arg_field_idx {
+            Span::styled("_", Style::default().fg(t.yellow))
+        } else {
+            Span::raw("")
+        },
     ]));
 
     lines.push(Line::from(""));
-    lines.push(Line::from(vec![
-        Span::styled("[Tab / ↓ / ↑] Switch Field  •  [Space / ◄ / ►] Change  •  [Enter] Save  •  [Esc] Cancel", Style::default().fg(t.dark_fg)),
-    ]));
+    lines.push(Line::from(vec![Span::styled(
+        "[Tab / ↓ / ↑] Switch Field  •  [Space / ◄ / ►] Change  •  [Enter] Save  •  [Esc] Cancel",
+        Style::default().fg(t.dark_fg),
+    )]));
 
     let p = Paragraph::new(lines).block(block).wrap(Wrap { trim: true });
     f.render_widget(p, modal_area);
@@ -849,16 +1125,27 @@ fn draw_confirm_delete_modal(f: &mut Frame, area: Rect, app_name: &str, state: &
         .border_style(Style::default().fg(t.red));
 
     let lines = vec![
-        Line::from(Span::styled(format!("Uninstall '{}'?", app_name), Style::default().fg(t.bright_fg).add_modifier(Modifier::BOLD))),
+        Line::from(Span::styled(
+            format!("Uninstall '{}'?", app_name),
+            Style::default()
+                .fg(t.bright_fg)
+                .add_modifier(Modifier::BOLD),
+        )),
         Line::from(""),
         Line::from(vec![
-            Span::styled(" [y / Enter] ", Style::default().fg(t.red).add_modifier(Modifier::BOLD)),
+            Span::styled(
+                " [y / Enter] ",
+                Style::default().fg(t.red).add_modifier(Modifier::BOLD),
+            ),
             Span::styled("Uninstall    ", Style::default().fg(t.foreground)),
             Span::styled(" [n / Esc] ", Style::default().fg(t.green)),
             Span::styled("Cancel", Style::default().fg(t.foreground)),
         ]),
     ];
 
-    let p = Paragraph::new(lines).block(block).alignment(Alignment::Center).wrap(Wrap { trim: true });
+    let p = Paragraph::new(lines)
+        .block(block)
+        .alignment(Alignment::Center)
+        .wrap(Wrap { trim: true });
     f.render_widget(p, modal_area);
 }

@@ -8,6 +8,16 @@ use std::path::Path;
 pub struct WrapperGenerator;
 
 impl WrapperGenerator {
+    fn shell_quote(value: &str) -> String {
+        format!("'{}'", value.replace('\'', "'\"'\"'"))
+    }
+
+    fn valid_env_name(name: &str) -> bool {
+        let mut chars = name.chars();
+        matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    }
+
     pub fn generate(entry: &AppEntry, target_wrapper_path: &Path) -> Result<()> {
         let slug = &entry.slug;
         let symlink_path = entry.appimage_path.parent().unwrap().join("current");
@@ -15,12 +25,15 @@ impl WrapperGenerator {
 
         let mut flags_str = String::new();
         for flag in &entry.exec_args {
-            flags_str.push_str(&format!("  \"{}\"\n", flag));
+            flags_str.push_str(&format!("  {}\n", Self::shell_quote(flag)));
         }
 
         let mut env_str = String::new();
         for (k, v) in &entry.env_vars {
-            env_str.push_str(&format!("export {}=\"{}\"\n", k, v));
+            if !Self::valid_env_name(k) {
+                anyhow::bail!("Invalid environment variable name '{k}'");
+            }
+            env_str.push_str(&format!("export {}={}\n", k, Self::shell_quote(v)));
         }
 
         let bwrap_part = if entry.sandboxed {
@@ -90,7 +103,12 @@ exec "$APPIMAGE" "${{EXTRA_FLAGS[@]}}" "$@"
             .write(true)
             .truncate(true)
             .open(target_wrapper_path)
-            .with_context(|| format!("Failed to create wrapper script at {:?}", target_wrapper_path))?;
+            .with_context(|| {
+                format!(
+                    "Failed to create wrapper script at {:?}",
+                    target_wrapper_path
+                )
+            })?;
 
         file.write_all(script.as_bytes())?;
 
@@ -99,5 +117,20 @@ exec "$APPIMAGE" "${{EXTRA_FLAGS[@]}}" "$@"
         fs::set_permissions(target_wrapper_path, permissions)?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WrapperGenerator;
+
+    #[test]
+    fn quotes_shell_values_without_expanding_them() {
+        assert_eq!(
+            WrapperGenerator::shell_quote("a'$(whoami)"),
+            "'a'\"'\"'$(whoami)'"
+        );
+        assert!(WrapperGenerator::valid_env_name("GDK_BACKEND"));
+        assert!(!WrapperGenerator::valid_env_name("BAD-NAME"));
     }
 }

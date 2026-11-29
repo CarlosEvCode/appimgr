@@ -7,6 +7,14 @@ use std::path::{Path, PathBuf};
 pub struct DesktopIntegrator;
 
 impl DesktopIntegrator {
+    fn desktop_value(value: &str) -> String {
+        value
+            .chars()
+            .filter(|c| !c.is_control() || *c == '\t')
+            .collect::<String>()
+            .replace('\\', "\\\\")
+            .replace('\t', "\\t")
+    }
     pub fn install_icon(
         icons_base_dir: &Path,
         slug: &str,
@@ -35,10 +43,21 @@ impl DesktopIntegrator {
     }
 
     pub fn generate_desktop_entry(entry: &AppEntry, desktop_file_path: &Path) -> Result<()> {
-        let categories_str = if entry.categories.is_empty() {
+        let valid_categories: Vec<&str> = entry
+            .categories
+            .iter()
+            .map(String::as_str)
+            .filter(|category| {
+                !category.is_empty()
+                    && category
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+            })
+            .collect();
+        let categories_str = if valid_categories.is_empty() {
             "Utility;".to_string()
         } else {
-            format!("{};", entry.categories.join(";"))
+            format!("{};", valid_categories.join(";"))
         };
 
         let icon_field = if let Some(ref icon) = entry.icon_path {
@@ -62,9 +81,9 @@ StartupNotify=true
 StartupWMClass={slug}
 X-Omarchy-Managed=true
 "#,
-            name = entry.name,
-            exec = exec_field,
-            icon = icon_field,
+            name = Self::desktop_value(&entry.name),
+            exec = Self::desktop_value(&exec_field),
+            icon = Self::desktop_value(&icon_field),
             categories = categories_str,
             slug = entry.slug
         );
@@ -78,7 +97,9 @@ X-Omarchy-Managed=true
             .write(true)
             .truncate(true)
             .open(desktop_file_path)
-            .with_context(|| format!("Failed to create desktop entry at {:?}", desktop_file_path))?;
+            .with_context(|| {
+                format!("Failed to create desktop entry at {:?}", desktop_file_path)
+            })?;
 
         file.write_all(desktop_content.as_bytes())?;
 
@@ -89,7 +110,11 @@ X-Omarchy-Managed=true
             .stderr(std::process::Stdio::null())
             .output();
 
-        if let Some(icons_parent) = desktop_file_path.parent().and_then(|p| p.parent()).map(|p| p.join("icons").join("hicolor")) {
+        if let Some(icons_parent) = desktop_file_path
+            .parent()
+            .and_then(|p| p.parent())
+            .map(|p| p.join("icons").join("hicolor"))
+        {
             let _ = std::process::Command::new("gtk-update-icon-cache")
                 .arg("-f")
                 .arg("-t")
@@ -114,8 +139,12 @@ X-Omarchy-Managed=true
             return;
         }
 
-        let app_dir_canon = app_dir.canonicalize().unwrap_or_else(|_| app_dir.to_path_buf());
-        let wrapper_canon = wrapper_path.canonicalize().unwrap_or_else(|_| wrapper_path.to_path_buf());
+        let app_dir_canon = app_dir
+            .canonicalize()
+            .unwrap_or_else(|_| app_dir.to_path_buf());
+        let wrapper_canon = wrapper_path
+            .canonicalize()
+            .unwrap_or_else(|_| wrapper_path.to_path_buf());
         let slug_lower = slug.to_lowercase();
         let mut removed_any = false;
 
@@ -132,7 +161,11 @@ X-Omarchy-Managed=true
                     }
                 }
 
-                let filename = path.file_name().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+                let filename = path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_lowercase();
                 let mut should_remove = false;
 
                 // 1. If filename contains the exact slug as a word/segment (e.g. "ai.storyteller.artcraft-launcher.desktop")
@@ -148,7 +181,11 @@ X-Omarchy-Managed=true
                             if line_trim.starts_with("Exec=") || line_trim.starts_with("TryExec=") {
                                 if let Some((_, val)) = line_trim.split_once('=') {
                                     let exec_cmd = val.trim().trim_matches('"');
-                                    let cmd_first = exec_cmd.split_whitespace().next().unwrap_or("").trim_matches('"');
+                                    let cmd_first = exec_cmd
+                                        .split_whitespace()
+                                        .next()
+                                        .unwrap_or("")
+                                        .trim_matches('"');
                                     let cmd_path = PathBuf::from(cmd_first);
                                     if cmd_path.starts_with(app_dir)
                                         || cmd_path.starts_with(&app_dir_canon)
@@ -201,12 +238,17 @@ X-Omarchy-Managed=true
                         if line_trim.starts_with("Exec=") || line_trim.starts_with("TryExec=") {
                             if let Some((_, val)) = line_trim.split_once('=') {
                                 let exec_cmd = val.trim().trim_matches('"');
-                                let cmd_first = exec_cmd.split_whitespace().next().unwrap_or("").trim_matches('"');
+                                let cmd_first = exec_cmd
+                                    .split_whitespace()
+                                    .next()
+                                    .unwrap_or("")
+                                    .trim_matches('"');
                                 let cmd_path = PathBuf::from(cmd_first);
-                                
+
                                 // If it points to ~/Applications and ends with .AppImage or .bak, verify existence
                                 if cmd_path.starts_with(applications_dir) {
-                                    if (cmd_path.to_string_lossy().ends_with(".AppImage") || cmd_path.to_string_lossy().ends_with(".bak"))
+                                    if (cmd_path.to_string_lossy().ends_with(".AppImage")
+                                        || cmd_path.to_string_lossy().ends_with(".bak"))
                                         && !cmd_path.exists()
                                     {
                                         let _ = fs::remove_file(&path);
@@ -228,5 +270,18 @@ X-Omarchy-Managed=true
                 .stderr(std::process::Stdio::null())
                 .output();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DesktopIntegrator;
+
+    #[test]
+    fn escapes_desktop_values() {
+        assert_eq!(
+            DesktopIntegrator::desktop_value("Name\nExec=evil\\x"),
+            "NameExec=evil\\\\x"
+        );
     }
 }

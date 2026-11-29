@@ -1,6 +1,6 @@
 use crate::engine::zsync::ZsyncClient;
 use crate::models::{AppEntry, UpdateSource};
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -41,22 +41,38 @@ impl UpdateEngine {
         let current_version = entry.version.clone();
 
         match &entry.update_source {
-            UpdateSource::GithubZsync { owner, repo, tag, zsync_asset } => {
-                let (release, fallback_ver) = Self::fetch_best_github_release(None, owner, repo, Some(tag), Some(zsync_asset), crate::models::ReleaseChannel::Rolling).await?;
-                
-                let (best_appimage, best_zsync) = Self::find_best_appimage_asset(
-                    &release.assets,
+            UpdateSource::GithubZsync {
+                owner,
+                repo,
+                tag,
+                zsync_asset,
+            } => {
+                let (release, fallback_ver) = Self::fetch_best_github_release(
+                    None,
+                    owner,
+                    repo,
+                    Some(tag),
                     Some(zsync_asset),
-                    &entry.slug,
-                );
+                    crate::models::ReleaseChannel::Rolling,
+                )
+                .await?;
+
+                let (best_appimage, best_zsync) =
+                    Self::find_best_appimage_asset(&release.assets, Some(zsync_asset), &entry.slug);
 
                 let matched_asset_name = best_zsync
                     .map(|a| a.name.clone())
                     .or_else(|| best_appimage.map(|a| a.name.clone()))
                     .unwrap_or_default();
 
-                let mut latest_version = Self::extract_version_from_release(&release.tag_name, &matched_asset_name);
-                if (latest_version.is_empty() || latest_version == "latest" || latest_version == "continuous" || latest_version == "rolling") && fallback_ver.is_some() {
+                let mut latest_version =
+                    Self::extract_version_from_release(&release.tag_name, &matched_asset_name);
+                if (latest_version.is_empty()
+                    || latest_version == "latest"
+                    || latest_version == "continuous"
+                    || latest_version == "rolling")
+                    && fallback_ver.is_some()
+                {
                     latest_version = fallback_ver.unwrap();
                 }
 
@@ -71,9 +87,23 @@ impl UpdateEngine {
                     zsync_url: best_zsync.map(|a| a.browser_download_url.clone()),
                 })
             }
-            UpdateSource::GithubRelease { host, owner, repo, asset_pattern, channel } => {
-                let (release, fallback_ver) = Self::fetch_best_github_release(host.as_deref(), owner, repo, None, asset_pattern.as_deref(), *channel).await?;
-                
+            UpdateSource::GithubRelease {
+                host,
+                owner,
+                repo,
+                asset_pattern,
+                channel,
+            } => {
+                let (release, fallback_ver) = Self::fetch_best_github_release(
+                    host.as_deref(),
+                    owner,
+                    repo,
+                    None,
+                    asset_pattern.as_deref(),
+                    *channel,
+                )
+                .await?;
+
                 let (best_appimage, best_zsync) = Self::find_best_appimage_asset(
                     &release.assets,
                     asset_pattern.as_deref(),
@@ -85,8 +115,14 @@ impl UpdateEngine {
                     .or_else(|| best_zsync.map(|a| a.name.clone()))
                     .unwrap_or_default();
 
-                let mut latest_version = Self::extract_version_from_release(&release.tag_name, &matched_asset_name);
-                if (latest_version.is_empty() || latest_version == "latest" || latest_version == "continuous" || latest_version == "rolling") && fallback_ver.is_some() {
+                let mut latest_version =
+                    Self::extract_version_from_release(&release.tag_name, &matched_asset_name);
+                if (latest_version.is_empty()
+                    || latest_version == "latest"
+                    || latest_version == "continuous"
+                    || latest_version == "rolling")
+                    && fallback_ver.is_some()
+                {
                     latest_version = fallback_ver.unwrap();
                 }
 
@@ -109,7 +145,8 @@ impl UpdateEngine {
                 let resp = client.get(url).send().await?;
                 if resp.status().is_success() {
                     let bytes = resp.bytes().await?;
-                    let (header, _) = crate::engine::zsync::ZsyncClient::parse_control_file(&bytes)?;
+                    let (header, _) =
+                        crate::engine::zsync::ZsyncClient::parse_control_file(&bytes)?;
 
                     let mut latest_version = Self::normalize_version(&header.filename);
                     if latest_version.is_empty() {
@@ -136,7 +173,9 @@ impl UpdateEngine {
                         url.strip_suffix(".zsync").unwrap_or(url).to_string()
                     };
 
-                    let is_newer = if !current_version.is_empty() && current_version.to_lowercase() != "unknown" {
+                    let is_newer = if !current_version.is_empty()
+                        && current_version.to_lowercase() != "unknown"
+                    {
                         Self::is_newer_version(&current_version, &latest_version)
                     } else {
                         true
@@ -150,7 +189,11 @@ impl UpdateEngine {
                         zsync_url: Some(url.clone()),
                     })
                 } else {
-                    Err(anyhow!("Failed to fetch zsync control file from {}: HTTP {}", url, resp.status()))
+                    Err(anyhow!(
+                        "Failed to fetch zsync control file from {}: HTTP {}",
+                        url,
+                        resp.status()
+                    ))
                 }
             }
             UpdateSource::Url { url } => {
@@ -180,15 +223,13 @@ impl UpdateEngine {
                     zsync_url: None,
                 })
             }
-            UpdateSource::None => {
-                Ok(UpdateCheckResult {
-                    update_available: false,
-                    current_version,
-                    latest_version: "None".to_string(),
-                    download_url: None,
-                    zsync_url: None,
-                })
-            }
+            UpdateSource::None => Ok(UpdateCheckResult {
+                update_available: false,
+                current_version,
+                latest_version: "None".to_string(),
+                download_url: None,
+                zsync_url: None,
+            }),
         }
     }
 
@@ -196,7 +237,10 @@ impl UpdateEngine {
         assets: &'a [GithubReleaseAsset],
         custom_pattern: Option<&str>,
         slug: &str,
-    ) -> (Option<&'a GithubReleaseAsset>, Option<&'a GithubReleaseAsset>) {
+    ) -> (
+        Option<&'a GithubReleaseAsset>,
+        Option<&'a GithubReleaseAsset>,
+    ) {
         let mut matched_appimage = None;
         let mut matched_zsync = None;
 
@@ -218,7 +262,9 @@ impl UpdateEngine {
                         if re.is_match(&asset.name) {
                             if asset.name.ends_with(".zsync") {
                                 matched_zsync = Some(asset);
-                            } else if asset.name.ends_with(".AppImage") || asset.name.ends_with(".appimage") {
+                            } else if asset.name.ends_with(".AppImage")
+                                || asset.name.ends_with(".appimage")
+                            {
                                 matched_appimage = Some(asset);
                             }
                         }
@@ -233,7 +279,10 @@ impl UpdateEngine {
             for asset in assets {
                 let name = asset.name.to_lowercase();
                 if name.ends_with(".zsync") && matched_zsync.is_none() {
-                    if name.contains("x86_64") || name.contains("x64") || name.contains(&slug.to_lowercase()) {
+                    if name.contains("x86_64")
+                        || name.contains("x64")
+                        || name.contains(&slug.to_lowercase())
+                    {
                         matched_zsync = Some(asset);
                     }
                 }
@@ -242,7 +291,11 @@ impl UpdateEngine {
                     if name.contains(&slug.to_lowercase()) {
                         score += 500;
                     }
-                    if name.contains("x86_64") || name.contains("x86-64") || name.contains("x64") || name.contains("amd64") {
+                    if name.contains("x86_64")
+                        || name.contains("x86-64")
+                        || name.contains("x64")
+                        || name.contains("amd64")
+                    {
                         score += 300;
                     }
                     if name.contains("arm") || name.contains("aarch64") {
@@ -310,7 +363,11 @@ impl UpdateEngine {
         let re = Regex::new(r"(?i)v?([0-9]+\.[0-9]+(\.[0-9]+)*(-[0-9a-zA-Z\._]+)?)").unwrap();
         if let Some(caps) = re.captures(&v) {
             if let Some(m) = caps.get(1) {
-                return m.as_str().trim_start_matches('v').trim_start_matches('V').to_string();
+                return m
+                    .as_str()
+                    .trim_start_matches('v')
+                    .trim_start_matches('V')
+                    .to_string();
             }
         }
 
@@ -346,7 +403,11 @@ impl UpdateEngine {
             .trim_end_matches('/')
             .trim_end_matches(".git");
 
-        let parts: Vec<&str> = clean.split('/').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+        let parts: Vec<&str> = clean
+            .split('/')
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
         if parts.len() == 2 {
             Some((None, parts[0].to_string(), parts[1].to_string()))
         } else if parts.len() >= 3 {
@@ -383,16 +444,32 @@ impl UpdateEngine {
             .user_agent("omarchy-appimage/0.1.0")
             .build()?;
 
-        let is_custom_forge = host.map(|h| !h.is_empty() && h != "github.com" && h != "api.github.com").unwrap_or(false);
+        let is_custom_forge = host
+            .map(|h| !h.is_empty() && h != "github.com" && h != "api.github.com")
+            .unwrap_or(false);
 
         if let Some(tag) = preferred_tag {
             if tag != "latest" && tag != "continuous" && tag != "rolling" {
                 let url = if is_custom_forge {
-                    format!("https://{}/api/v1/repos/{}/{}/releases/tags/{}", host.unwrap(), owner, repo, tag)
+                    format!(
+                        "https://{}/api/v1/repos/{}/{}/releases/tags/{}",
+                        host.unwrap(),
+                        owner,
+                        repo,
+                        tag
+                    )
                 } else {
-                    format!("https://api.github.com/repos/{}/{}/releases/tags/{}", owner, repo, tag)
+                    format!(
+                        "https://api.github.com/repos/{}/{}/releases/tags/{}",
+                        owner, repo, tag
+                    )
                 };
-                if let Ok(resp) = client.get(&url).header("Accept", "application/vnd.github.v3+json").send().await {
+                if let Ok(resp) = client
+                    .get(&url)
+                    .header("Accept", "application/vnd.github.v3+json")
+                    .send()
+                    .await
+                {
                     if resp.status().is_success() {
                         if let Ok(release) = resp.json::<GithubRelease>().await {
                             return Ok((release, None));
@@ -403,7 +480,12 @@ impl UpdateEngine {
         }
 
         let list_url = if is_custom_forge {
-            format!("https://{}/api/v1/repos/{}/{}/releases", host.unwrap(), owner, repo)
+            format!(
+                "https://{}/api/v1/repos/{}/{}/releases",
+                host.unwrap(),
+                owner,
+                repo
+            )
         } else {
             format!("https://api.github.com/repos/{}/{}/releases", owner, repo)
         };
@@ -415,10 +497,16 @@ impl UpdateEngine {
             .with_context(|| format!("Failed to query API at {}", list_url))?;
 
         if !resp.status().is_success() {
-            return Err(anyhow!("Release API returned status {}: {}", resp.status(), list_url));
+            return Err(anyhow!(
+                "Release API returned status {}: {}",
+                resp.status(),
+                list_url
+            ));
         }
 
-        let releases = resp.json::<Vec<GithubRelease>>().await
+        let releases = resp
+            .json::<Vec<GithubRelease>>()
+            .await
             .with_context(|| "Failed to parse GitHub releases list JSON")?;
 
         if releases.is_empty() {
@@ -434,10 +522,22 @@ impl UpdateEngine {
                             return false;
                         }
                         let t = r.tag_name.to_lowercase();
-                        if t == "latest" || t == "continuous" || t == "preview" || t == "rolling" || t == "nightly" || t == "master" || t == "dev" {
+                        if t == "latest"
+                            || t == "continuous"
+                            || t == "preview"
+                            || t == "rolling"
+                            || t == "nightly"
+                            || t == "master"
+                            || t == "dev"
+                        {
                             return false;
                         }
-                        if t.contains("-rc") || t.contains("-beta") || t.contains("-alpha") || t.contains("-preview") || t.contains("-nightly") {
+                        if t.contains("-rc")
+                            || t.contains("-beta")
+                            || t.contains("-alpha")
+                            || t.contains("-preview")
+                            || t.contains("-nightly")
+                        {
                             return false;
                         }
                         let norm = Self::normalize_version(&r.tag_name);
@@ -459,7 +559,11 @@ impl UpdateEngine {
                             return true;
                         }
                         let t = r.tag_name.to_lowercase();
-                        t.contains("-rc") || t.contains("-beta") || t.contains("-alpha") || t.contains("-preview") || t.contains("v2.")
+                        t.contains("-rc")
+                            || t.contains("-beta")
+                            || t.contains("-alpha")
+                            || t.contains("-preview")
+                            || t.contains("v2.")
                     })
                     .collect();
 
@@ -474,7 +578,13 @@ impl UpdateEngine {
                     .iter()
                     .filter(|r| {
                         let t = r.tag_name.to_lowercase();
-                        t == "latest" || t == "continuous" || t == "rolling" || t == "nightly" || t == "master" || t.contains("rolling") || t.contains("nightly")
+                        t == "latest"
+                            || t == "continuous"
+                            || t == "rolling"
+                            || t == "nightly"
+                            || t == "master"
+                            || t.contains("rolling")
+                            || t.contains("nightly")
                     })
                     .collect();
 
@@ -484,9 +594,7 @@ impl UpdateEngine {
                     rolling
                 }
             }
-            crate::models::ReleaseChannel::Any => {
-                releases.iter().collect()
-            }
+            crate::models::ReleaseChannel::Any => releases.iter().collect(),
         };
 
         let mut matched_release: Option<GithubRelease> = None;
@@ -527,8 +635,16 @@ impl UpdateEngine {
         // Discover fallback version if release tag is generic (latest, rolling, continuous)
         let mut fallback_version = None;
         let norm_tag = Self::normalize_version(&release.tag_name);
-        if norm_tag.is_empty() || release.tag_name == "latest" || release.tag_name == "continuous" || release.tag_name == "rolling" || release.tag_name == "preview" || release.tag_name == "nightly" {
-            if channel == crate::models::ReleaseChannel::Rolling || channel == crate::models::ReleaseChannel::Any {
+        if norm_tag.is_empty()
+            || release.tag_name == "latest"
+            || release.tag_name == "continuous"
+            || release.tag_name == "rolling"
+            || release.tag_name == "preview"
+            || release.tag_name == "nightly"
+        {
+            if channel == crate::models::ReleaseChannel::Rolling
+                || channel == crate::models::ReleaseChannel::Any
+            {
                 if let Some(ref pub_at) = release.published_at {
                     if pub_at.len() >= 10 {
                         let date_str = pub_at[0..10].replace('-', ".");
@@ -541,7 +657,14 @@ impl UpdateEngine {
                 // Check other releases in repo for the most recent versioned release tag
                 for r in &releases {
                     let v = Self::normalize_version(&r.tag_name);
-                    if !v.is_empty() && v != "latest" && v != "continuous" && v != "rolling" && v != "preview" && v != "nightly" && v.chars().any(|c| c.is_ascii_digit()) {
+                    if !v.is_empty()
+                        && v != "latest"
+                        && v != "continuous"
+                        && v != "rolling"
+                        && v != "preview"
+                        && v != "nightly"
+                        && v.chars().any(|c| c.is_ascii_digit())
+                    {
                         fallback_version = Some(v);
                         break;
                     }
@@ -574,7 +697,10 @@ impl UpdateEngine {
         let cur_semver_str = Self::expand_to_semver(&cur_norm);
         let lat_semver_str = Self::expand_to_semver(&lat_norm);
 
-        if let (Ok(cur_v), Ok(lat_v)) = (semver::Version::parse(&cur_semver_str), semver::Version::parse(&lat_semver_str)) {
+        if let (Ok(cur_v), Ok(lat_v)) = (
+            semver::Version::parse(&cur_semver_str),
+            semver::Version::parse(&lat_semver_str),
+        ) {
             return lat_v > cur_v;
         }
 
@@ -623,7 +749,21 @@ impl UpdateEngine {
     where
         F: FnMut(u64, u64, &str),
     {
-        let app_dir = app.appimage_path.parent().unwrap_or(Path::new(".")).to_path_buf();
+        let app_dir = app
+            .appimage_path
+            .parent()
+            .unwrap_or(Path::new("."))
+            .to_path_buf();
+        if check.latest_version.is_empty()
+            || !check.latest_version.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'+' | b'-')
+            })
+        {
+            return Err(anyhow!(
+                "Refusing unsafe update version '{}'",
+                check.latest_version
+            ));
+        }
         let new_filename = format!("{}-{}.AppImage", app.slug, check.latest_version);
         let new_appimage_path = app_dir.join(&new_filename);
 
@@ -633,14 +773,38 @@ impl UpdateEngine {
             } else {
                 None
             };
-            ZsyncClient::delta_update(zsync_url, existing_file, &new_appimage_path, &mut progress_cb).await?;
+            ZsyncClient::delta_update(
+                zsync_url,
+                existing_file,
+                &new_appimage_path,
+                &mut progress_cb,
+            )
+            .await?;
         } else if let Some(ref direct_url) = check.download_url {
             let client = reqwest::Client::builder()
                 .user_agent("omarchy-appimage/0.1.0")
                 .build()?;
-            ZsyncClient::full_download(&client, direct_url, &new_appimage_path, 0, &mut progress_cb).await?;
+            ZsyncClient::full_download(
+                &client,
+                direct_url,
+                &new_appimage_path,
+                0,
+                &mut progress_cb,
+            )
+            .await?;
         } else {
             return Err(anyhow!("No valid download URL available for update"));
+        }
+
+        // A successful HTTP response can still be a login/error HTML page. Do not
+        // replace a working application until the downloaded file is an ELF AppImage.
+        let inspection =
+            crate::engine::inspector::AppImageInspector::inspect_file(&new_appimage_path)?;
+        if inspection.appimage_type == crate::models::AppImageType::Unknown {
+            let _ = fs::remove_file(&new_appimage_path);
+            return Err(anyhow!(
+                "Downloaded update is not an ELF AppImage; existing version was kept"
+            ));
         }
 
         use std::os::unix::fs::PermissionsExt;
@@ -651,7 +815,10 @@ impl UpdateEngine {
         }
 
         if app.appimage_path.exists() && app.appimage_path != new_appimage_path {
-            let bak_path = app_dir.join(format!("{}.bak", app.appimage_path.file_name().unwrap().to_string_lossy()));
+            let bak_path = app_dir.join(format!(
+                "{}.bak",
+                app.appimage_path.file_name().unwrap().to_string_lossy()
+            ));
             fs::rename(&app.appimage_path, &bak_path).ok();
             app.backup_path = Some(bak_path);
         }
@@ -681,7 +848,10 @@ impl UpdateEngine {
             &app.wrapper_path,
             Some(&app.desktop_path),
         );
-        let _ = crate::engine::desktop::DesktopIntegrator::generate_desktop_entry(app, &app.desktop_path);
+        let _ = crate::engine::desktop::DesktopIntegrator::generate_desktop_entry(
+            app,
+            &app.desktop_path,
+        );
 
         progress_cb(100, 100, "Update successfully applied!");
         Ok(new_appimage_path)
@@ -699,11 +869,18 @@ mod tests {
         assert!(UpdateEngine::is_newer_version("0.1.2", "0.1.5"));
         assert!(!UpdateEngine::is_newer_version("1.2.0", "1.2.0"));
         assert!(!UpdateEngine::is_newer_version("2.0.0", "1.9.9"));
-        assert!(!UpdateEngine::is_newer_version("PPSSPP-v1.20.4-anylinux-x86_64", "1.20.4"));
-        assert!(!UpdateEngine::is_newer_version("PPSSPP-v1.20.4-anylinux-x86_64", "v1.20.4"));
+        assert!(!UpdateEngine::is_newer_version(
+            "PPSSPP-v1.20.4-anylinux-x86_64",
+            "1.20.4"
+        ));
+        assert!(!UpdateEngine::is_newer_version(
+            "PPSSPP-v1.20.4-anylinux-x86_64",
+            "v1.20.4"
+        ));
         assert!(UpdateEngine::is_newer_version("0.1-11580", "0.1-11894"));
     }
 
+    #[ignore = "live release APIs are external integration checks, not deterministic unit tests"]
     #[tokio::test]
     async fn test_duckstation_check() {
         // 1. Test Rolling Release Channel (gets latest continuous build with date)
@@ -826,7 +1003,8 @@ mod tests {
             latest_version: None,
             update_available: false,
             update_source: UpdateSource::Zsync {
-                url: "https://stable.eden-emu.dev/latest/Eden-Linux-amd64-clang-pgo.AppImage.zsync".to_string(),
+                url: "https://stable.eden-emu.dev/latest/Eden-Linux-amd64-clang-pgo.AppImage.zsync"
+                    .to_string(),
             },
             appimage_path: PathBuf::from("/tmp/eden.AppImage"),
             backup_path: None,

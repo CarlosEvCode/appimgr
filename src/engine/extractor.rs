@@ -34,7 +34,8 @@ impl AppImageExtractor {
             }
         }
 
-        let temp_dir = TempDir::new().context("Failed to create temporary directory for extraction")?;
+        let temp_dir =
+            TempDir::new().context("Failed to create temporary directory for extraction")?;
         let temp_path = temp_dir.path();
 
         // Run --appimage-extract in temp_path with silenced stdout/stderr to protect TUI
@@ -65,7 +66,11 @@ impl AppImageExtractor {
         let mut startup_wm_class = None;
         let mut icon_name = None;
 
-        for entry in WalkDir::new(&search_root).max_depth(4).into_iter().filter_map(|e| e.ok()) {
+        for entry in WalkDir::new(&search_root)
+            .max_depth(4)
+            .into_iter()
+            .filter_map(|e| e.ok())
+        {
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) == Some("desktop") {
                 if let Ok(content) = fs::read_to_string(path) {
@@ -87,7 +92,11 @@ impl AppImageExtractor {
 
         // Also check AppStream / metainfo XML if version or github repo is missing
         let mut github_repo_hint = None;
-        for entry in WalkDir::new(&search_root).max_depth(5).into_iter().filter_map(|e| e.ok()) {
+        for entry in WalkDir::new(&search_root)
+            .max_depth(5)
+            .into_iter()
+            .filter_map(|e| e.ok())
+        {
             let path = entry.path();
             let ext = path.extension().and_then(|s| s.to_str());
             if ext == Some("xml") || ext == Some("metainfo") || ext == Some("appdata") {
@@ -156,10 +165,14 @@ impl AppImageExtractor {
                 match key {
                     "Name" if name.is_none() => *name = Some(val.to_string()),
                     "X-AppImage-Version" if version.is_none() => *version = Some(val.to_string()),
-                    "Version" if version.is_none() && !val.starts_with("1.") => *version = Some(val.to_string()),
+                    "Version" if version.is_none() && !val.starts_with("1.") => {
+                        *version = Some(val.to_string())
+                    }
                     "Comment" if comment.is_none() => *comment = Some(val.to_string()),
                     "Icon" if icon_name.is_none() => *icon_name = Some(val.to_string()),
-                    "StartupWMClass" if startup_wm_class.is_none() => *startup_wm_class = Some(val.to_string()),
+                    "StartupWMClass" if startup_wm_class.is_none() => {
+                        *startup_wm_class = Some(val.to_string())
+                    }
                     "Categories" => {
                         *categories = val
                             .split(';')
@@ -205,7 +218,9 @@ impl AppImageExtractor {
         if github_repo.is_none() {
             if let Some(gh_pos) = content.find("https://github.com/") {
                 let gh_sub = &content[gh_pos + 19..];
-                let end = gh_sub.find(|c: char| c == '<' || c == '"' || c == '\'' || c.is_whitespace()).unwrap_or(gh_sub.len());
+                let end = gh_sub
+                    .find(|c: char| c == '<' || c == '"' || c == '\'' || c.is_whitespace())
+                    .unwrap_or(gh_sub.len());
                 let repo_path = &gh_sub[..end];
                 let parts: Vec<&str> = repo_path.split('/').filter(|s| !s.is_empty()).collect();
                 if parts.len() >= 2 {
@@ -282,7 +297,10 @@ impl AppImageExtractor {
             if let Ok(bytes) = fs::read(best_path) {
                 let ext = if bytes.starts_with(b"\x89PNG") {
                     "png".to_string()
-                } else if best_path.extension().and_then(|e| e.to_str()) == Some("svg") || bytes.starts_with(b"<?xml") || bytes.starts_with(b"<svg") {
+                } else if best_path.extension().and_then(|e| e.to_str()) == Some("svg")
+                    || bytes.starts_with(b"<?xml")
+                    || bytes.starts_with(b"<svg")
+                {
                     "svg".to_string()
                 } else {
                     best_path

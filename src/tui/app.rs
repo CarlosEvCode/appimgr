@@ -120,7 +120,8 @@ impl AppState {
     pub fn reload_registry(&mut self) {
         if let Ok(reg) = RegistryStorage::load(&self.paths.settings.registry_path) {
             self.registry = reg;
-            if self.selected_index >= self.filtered_apps().len() && !self.filtered_apps().is_empty() {
+            if self.selected_index >= self.filtered_apps().len() && !self.filtered_apps().is_empty()
+            {
                 self.selected_index = self.filtered_apps().len() - 1;
             }
         }
@@ -142,7 +143,9 @@ impl AppState {
             self.registry
                 .apps
                 .iter()
-                .filter(|a| a.name.to_lowercase().contains(&q) || a.slug.to_lowercase().contains(&q))
+                .filter(|a| {
+                    a.name.to_lowercase().contains(&q) || a.slug.to_lowercase().contains(&q)
+                })
                 .collect()
         }
     }

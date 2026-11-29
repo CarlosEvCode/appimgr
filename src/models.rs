@@ -144,6 +144,7 @@ impl Registry {
         } else {
             self.apps.push(entry);
         }
-        self.apps.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        self.apps
+            .sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     }
 }

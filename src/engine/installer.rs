@@ -6,7 +6,7 @@ use crate::engine::registry::RegistryStorage;
 use crate::engine::updater::UpdateEngine;
 use crate::engine::wrapper::WrapperGenerator;
 use crate::models::{AppEntry, AppImageMetadata, UpdateSource};
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use chrono::Utc;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -33,6 +33,24 @@ impl Installer {
             .filter(|s| !s.is_empty())
             .collect::<Vec<&str>>()
             .join("-")
+    }
+
+    /// Slugs become directory names, executable names and desktop-file names.
+    /// Keep this deliberately strict, especially for values supplied with --slug.
+    pub fn validate_slug(slug: &str) -> Result<()> {
+        if slug.is_empty()
+            || slug.len() > 80
+            || slug.starts_with('-')
+            || slug.ends_with('-')
+            || !slug
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+        {
+            return Err(anyhow!(
+                "Invalid slug '{slug}'. Use 1–80 lowercase letters, numbers, and hyphens."
+            ));
+        }
+        Ok(())
     }
 
     pub fn inspect_only(path: &Path) -> Result<AppImageMetadata> {
@@ -107,6 +125,7 @@ impl Installer {
 
         let name = options.custom_name.unwrap_or(extracted.name);
         let slug = options.custom_slug.unwrap_or_else(|| Self::slugify(&name));
+        Self::validate_slug(&slug)?;
 
         // Determine update source
         let update_source = if let Some(repo_str) = options.github_repo {
@@ -167,6 +186,15 @@ impl Installer {
             }
         };
 
+        if !version
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'+' | b'-'))
+        {
+            return Err(anyhow!(
+                "Could not derive a safe version from '{source_filename}'"
+            ));
+        }
+
         let app_dir = paths.app_dir(&slug);
         fs::create_dir_all(&app_dir)
             .with_context(|| format!("Failed to create directory at {:?}", app_dir))?;
@@ -179,8 +207,17 @@ impl Installer {
 
         // Check if an older version is already installed in registry
         if let Some(existing_entry) = existing_registry.find_by_slug(&slug) {
-            if existing_entry.appimage_path.exists() && existing_entry.appimage_path != target_appimage_path {
-                let bak_name = format!("{}.bak", existing_entry.appimage_path.file_name().unwrap().to_string_lossy());
+            if existing_entry.appimage_path.exists()
+                && existing_entry.appimage_path != target_appimage_path
+            {
+                let bak_name = format!(
+                    "{}.bak",
+                    existing_entry
+                        .appimage_path
+                        .file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                );
                 let bak_target = app_dir.join(&bak_name);
                 let _ = fs::rename(&existing_entry.appimage_path, &bak_target);
                 backup_path = Some(bak_target);
@@ -191,8 +228,9 @@ impl Installer {
         if source_appimage != target_appimage_path {
             if let Err(_) = fs::rename(source_appimage, &target_appimage_path) {
                 // Cross-filesystem fallback
-                fs::copy(source_appimage, &target_appimage_path)
-                    .with_context(|| format!("Failed to copy AppImage to {:?}", target_appimage_path))?;
+                fs::copy(source_appimage, &target_appimage_path).with_context(|| {
+                    format!("Failed to copy AppImage to {:?}", target_appimage_path)
+                })?;
                 let _ = fs::remove_file(source_appimage);
             }
         }
@@ -212,18 +250,21 @@ impl Installer {
             .with_context(|| format!("Failed to create symlink at {:?}", symlink_path))?;
 
         // Install icon
-        let icon_path = if let (Some(bytes), Some(ext)) = (extracted.icon_bytes, extracted.icon_extension) {
-            DesktopIntegrator::install_icon(&paths.settings.icons_dir, &slug, &bytes, &ext).ok()
-        } else {
-            None
-        };
+        let icon_path =
+            if let (Some(bytes), Some(ext)) = (extracted.icon_bytes, extracted.icon_extension) {
+                DesktopIntegrator::install_icon(&paths.settings.icons_dir, &slug, &bytes, &ext).ok()
+            } else {
+                None
+            };
 
         // Setup launch flags (empty by default)
         let exec_args = options.exec_args;
 
         let wrapper_path = paths.wrapper_path(&slug);
         let desktop_path = paths.desktop_path(&slug);
-        let size_bytes = fs::metadata(&target_appimage_path).map(|m| m.len()).unwrap_or(0);
+        let size_bytes = fs::metadata(&target_appimage_path)
+            .map(|m| m.len())
+            .unwrap_or(0);
 
         let entry = AppEntry {
             slug: slug.clone(),
@@ -251,7 +292,13 @@ impl Installer {
         WrapperGenerator::generate(&entry, &wrapper_path)?;
 
         // Clean any duplicate or stray desktop entries before generating
-        DesktopIntegrator::clean_stray_desktop_entries(&paths.settings.desktop_dir, &slug, &app_dir, &wrapper_path, Some(&desktop_path));
+        DesktopIntegrator::clean_stray_desktop_entries(
+            &paths.settings.desktop_dir,
+            &slug,
+            &app_dir,
+            &wrapper_path,
+            Some(&desktop_path),
+        );
 
         // Generate Desktop file
         DesktopIntegrator::generate_desktop_entry(&entry, &desktop_path)?;
@@ -272,7 +319,13 @@ impl Installer {
         let app_dir = paths.app_dir(slug);
 
         // Remove all matching desktop entries including duplicates/internal ones
-        DesktopIntegrator::clean_stray_desktop_entries(&paths.settings.desktop_dir, slug, &app_dir, &entry.wrapper_path, None);
+        DesktopIntegrator::clean_stray_desktop_entries(
+            &paths.settings.desktop_dir,
+            slug,
+            &app_dir,
+            &entry.wrapper_path,
+            None,
+        );
         let _ = fs::remove_file(&entry.desktop_path);
         let _ = fs::remove_file(&entry.wrapper_path);
 
@@ -299,7 +352,10 @@ impl Installer {
             .find_by_slug_mut(slug)
             .ok_or_else(|| anyhow!("AppImage '{}' not found in registry", slug))?;
 
-        let backup = entry.backup_path.clone().ok_or_else(|| anyhow!("No rollback version (.bak) found for '{}'", slug))?;
+        let backup = entry
+            .backup_path
+            .clone()
+            .ok_or_else(|| anyhow!("No rollback version (.bak) found for '{}'", slug))?;
         if !backup.exists() {
             return Err(anyhow!("Backup file {:?} no longer exists", backup));
         }
@@ -307,7 +363,11 @@ impl Installer {
         let app_dir = paths.app_dir(slug);
         let current_symlink = paths.current_symlink(slug);
 
-        let bak_filename = backup.file_name().unwrap().to_string_lossy().replace(".bak", "");
+        let bak_filename = backup
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .replace(".bak", "");
         let restored_path = app_dir.join(&bak_filename);
 
         fs::rename(&backup, &restored_path)?;
@@ -339,5 +399,13 @@ mod tests {
         assert_eq!(Installer::slugify("Obsidian"), "obsidian");
         assert_eq!(Installer::slugify("Krita 5.2.2!"), "krita-5-2-2");
         assert_eq!(Installer::slugify("DuckStation PSX"), "duckstation-psx");
+    }
+
+    #[test]
+    fn rejects_unsafe_slugs() {
+        assert!(Installer::validate_slug("my-app-2").is_ok());
+        assert!(Installer::validate_slug("../escape").is_err());
+        assert!(Installer::validate_slug("my_app").is_err());
+        assert!(Installer::validate_slug("").is_err());
     }
 }

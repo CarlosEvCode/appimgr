@@ -14,10 +14,10 @@ use app::{ActiveModal, AppState};
 use crossterm::{
     event::{KeyCode, KeyModifiers},
     execute,
-    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+    terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
 use events::{AppEvent, EventHandler};
-use ratatui::{backend::CrosstermBackend, Terminal};
+use ratatui::{Terminal, backend::CrosstermBackend};
 use std::io;
 use std::path::PathBuf;
 use std::process::Command;
@@ -47,7 +47,12 @@ pub async fn run_tui(paths: AppPaths) -> anyhow::Result<()> {
                     handle_key_event(&mut state, key.code, key.modifiers, event_tx.clone()).await;
                 }
                 AppEvent::Tick => {}
-                AppEvent::UpdateProgress { downloaded, total, msg, pct } => {
+                AppEvent::UpdateProgress {
+                    downloaded,
+                    total,
+                    msg,
+                    pct,
+                } => {
                     if let ActiveModal::UpdateProgress {
                         progress_pct,
                         status_msg,
@@ -83,16 +88,24 @@ pub async fn run_tui(paths: AppPaths) -> anyhow::Result<()> {
                         }
                     }
                 }
-                AppEvent::UpdateCheckResult { slug, update_available, latest_version } => {
+                AppEvent::UpdateCheckResult {
+                    slug,
+                    update_available,
+                    latest_version,
+                } => {
                     let mut log_msg = None;
                     if let Some(app) = state.registry.find_by_slug_mut(&slug) {
                         app.update_available = update_available;
                         app.latest_version = Some(latest_version.clone());
                         if update_available {
-                            log_msg = Some(format!("Update found for {}: v{} -> v{}", app.name, app.version, latest_version));
+                            log_msg = Some(format!(
+                                "Update found for {}: v{} -> v{}",
+                                app.name, app.version, latest_version
+                            ));
                         }
                     }
-                    let _ = RegistryStorage::save(&state.paths.settings.registry_path, &state.registry);
+                    let _ =
+                        RegistryStorage::save(&state.paths.settings.registry_path, &state.registry);
                     if let Some(msg) = log_msg {
                         state.log(msg);
                     }
@@ -196,7 +209,11 @@ async fn handle_key_event(
                                             &mut app_clone,
                                             &res,
                                             |down, total, msg| {
-                                                let pct = if total > 0 { ((down * 100) / total) as u16 } else { 0 };
+                                                let pct = if total > 0 {
+                                                    ((down * 100) / total) as u16
+                                                } else {
+                                                    0
+                                                };
                                                 let _ = tx.send(AppEvent::UpdateProgress {
                                                     downloaded: down,
                                                     total,
@@ -209,7 +226,9 @@ async fn handle_key_event(
 
                                         match update_res {
                                             Ok(_) => {
-                                                if let Ok(mut reg) = RegistryStorage::load(&reg_path) {
+                                                if let Ok(mut reg) =
+                                                    RegistryStorage::load(&reg_path)
+                                                {
                                                     reg.upsert(app_clone.clone());
                                                     let _ = RegistryStorage::save(&reg_path, &reg);
                                                 }
@@ -247,20 +266,48 @@ async fn handle_key_event(
                 if let Some(app) = state.selected_app() {
                     let args = app.exec_args.join(" ");
 
-                    let (source_type_idx, github_repo, channel, asset_pattern, direct_url) = match &app.update_source {
-                        UpdateSource::GithubRelease { host, owner, repo, asset_pattern, channel } => {
-                            (0, UpdateEngine::format_git_repo(host.as_deref(), owner, repo), *channel, asset_pattern.clone().unwrap_or_default(), String::new())
-                        }
-                        UpdateSource::Zsync { url } | UpdateSource::Url { url } => {
-                            (1, String::new(), crate::models::ReleaseChannel::Stable, String::new(), url.clone())
-                        }
-                        UpdateSource::GithubZsync { owner, repo, zsync_asset, .. } => {
-                            (0, format!("{}/{}", owner, repo), crate::models::ReleaseChannel::Rolling, zsync_asset.clone(), String::new())
-                        }
-                        UpdateSource::None => {
-                            (3, String::new(), crate::models::ReleaseChannel::Stable, String::new(), String::new())
-                        }
-                    };
+                    let (source_type_idx, github_repo, channel, asset_pattern, direct_url) =
+                        match &app.update_source {
+                            UpdateSource::GithubRelease {
+                                host,
+                                owner,
+                                repo,
+                                asset_pattern,
+                                channel,
+                            } => (
+                                0,
+                                UpdateEngine::format_git_repo(host.as_deref(), owner, repo),
+                                *channel,
+                                asset_pattern.clone().unwrap_or_default(),
+                                String::new(),
+                            ),
+                            UpdateSource::Zsync { url } | UpdateSource::Url { url } => (
+                                1,
+                                String::new(),
+                                crate::models::ReleaseChannel::Stable,
+                                String::new(),
+                                url.clone(),
+                            ),
+                            UpdateSource::GithubZsync {
+                                owner,
+                                repo,
+                                zsync_asset,
+                                ..
+                            } => (
+                                0,
+                                format!("{}/{}", owner, repo),
+                                crate::models::ReleaseChannel::Rolling,
+                                zsync_asset.clone(),
+                                String::new(),
+                            ),
+                            UpdateSource::None => (
+                                3,
+                                String::new(),
+                                crate::models::ReleaseChannel::Stable,
+                                String::new(),
+                                String::new(),
+                            ),
+                        };
 
                     state.active_modal = ActiveModal::Config {
                         app_slug: app.slug.clone(),
@@ -280,7 +327,10 @@ async fn handle_key_event(
                     match Installer::rollback(&slug, &state.paths) {
                         Ok(restored) => {
                             state.reload_registry();
-                            state.log(format!("Successfully rolled back {} to v{}", restored.name, restored.version));
+                            state.log(format!(
+                                "Successfully rolled back {} to v{}",
+                                restored.name, restored.version
+                            ));
                         }
                         Err(e) => {
                             state.log(format!("Rollback failed: {}", e));
@@ -340,113 +390,108 @@ async fn handle_key_event(
                     state.active_modal = ActiveModal::None;
                 }
             }
-            _ if preview_data.is_some() => {
-                match code {
-                    KeyCode::Enter => {
-                        if let Some(target) = selected_path {
-                            let options = InstallOptions {
-                                custom_name: None,
-                                custom_slug: None,
-                                github_repo: None,
-                                exec_args: Vec::new(),
-                                env_vars: Vec::new(),
-                                sandboxed: false,
-                            };
-                            match Installer::install(target, options, &state.paths) {
-                                Ok(entry) => {
-                                    state.log(format!("Successfully integrated {}!", entry.name));
-                                    state.reload_registry();
-                                    state.active_modal = ActiveModal::None;
-                                }
-                                Err(e) => {
-                                    *preview_error = Some(e.to_string());
-                                }
+            _ if preview_data.is_some() => match code {
+                KeyCode::Enter => {
+                    if let Some(target) = selected_path {
+                        let options = InstallOptions {
+                            custom_name: None,
+                            custom_slug: None,
+                            github_repo: None,
+                            exec_args: Vec::new(),
+                            env_vars: Vec::new(),
+                            sandboxed: false,
+                        };
+                        match Installer::install(target, options, &state.paths) {
+                            Ok(entry) => {
+                                state.log(format!("Successfully integrated {}!", entry.name));
+                                state.reload_registry();
+                                state.active_modal = ActiveModal::None;
+                            }
+                            Err(e) => {
+                                *preview_error = Some(e.to_string());
                             }
                         }
                     }
-                    KeyCode::Backspace => {
-                        *preview_data = None;
-                        *selected_path = None;
-                        *preview_error = None;
-                    }
-                    _ => {}
                 }
-            }
-            _ if !*is_manual_mode => {
-                match code {
-                    KeyCode::Char('j') | KeyCode::Down => {
-                        if !discovered_files.is_empty() {
-                            *selected_file_index = (*selected_file_index + 1) % discovered_files.len();
-                        }
-                    }
-                    KeyCode::Char('k') | KeyCode::Up => {
-                        if !discovered_files.is_empty() {
-                            if *selected_file_index == 0 {
-                                *selected_file_index = discovered_files.len() - 1;
-                            } else {
-                                *selected_file_index -= 1;
-                            }
-                        }
-                    }
-                    KeyCode::Char('m') | KeyCode::Tab | KeyCode::Char('/') => {
-                        *is_manual_mode = true;
-                    }
-                    KeyCode::Enter => {
-                        if let Some(item) = discovered_files.get(*selected_file_index) {
-                            let path = item.path.clone();
-                            *preview_loading = true;
-                            match Installer::inspect_only(&path) {
-                                Ok(meta) => {
-                                    *preview_data = Some(meta);
-                                    *selected_path = Some(path);
-                                    *preview_error = None;
-                                }
-                                Err(e) => {
-                                    *preview_error = Some(format!("Could not inspect {}: {}", item.filename, e));
-                                }
-                            }
-                            *preview_loading = false;
-                        }
-                    }
-                    _ => {}
+                KeyCode::Backspace => {
+                    *preview_data = None;
+                    *selected_path = None;
+                    *preview_error = None;
                 }
-            }
-            _ => {
-                match code {
-                    KeyCode::Tab | KeyCode::Esc => {
-                        *is_manual_mode = false;
+                _ => {}
+            },
+            _ if !*is_manual_mode => match code {
+                KeyCode::Char('j') | KeyCode::Down => {
+                    if !discovered_files.is_empty() {
+                        *selected_file_index = (*selected_file_index + 1) % discovered_files.len();
                     }
-                    KeyCode::Backspace => {
-                        search_or_manual_path.pop();
-                        *preview_error = None;
-                    }
-                    KeyCode::Char(c) => {
-                        search_or_manual_path.push(c);
-                        *preview_error = None;
-                    }
-                    KeyCode::Enter => {
-                        let path_str = search_or_manual_path.trim();
-                        let path = PathBuf::from(path_str);
-                        if path.exists() {
-                            *preview_loading = true;
-                            match Installer::inspect_only(&path) {
-                                Ok(meta) => {
-                                    *preview_data = Some(meta);
-                                    *selected_path = Some(path);
-                                    *preview_error = None;
-                                }
-                                Err(e) => {
-                                    *preview_error = Some(format!("Failed to inspect: {}", e));
-                                }
-                            }
-                            *preview_loading = false;
+                }
+                KeyCode::Char('k') | KeyCode::Up => {
+                    if !discovered_files.is_empty() {
+                        if *selected_file_index == 0 {
+                            *selected_file_index = discovered_files.len() - 1;
                         } else {
-                            *preview_error = Some(format!("File '{}' not found", path_str));
+                            *selected_file_index -= 1;
                         }
                     }
-                    _ => {}
                 }
-            }
+                KeyCode::Char('m') | KeyCode::Tab | KeyCode::Char('/') => {
+                    *is_manual_mode = true;
+                }
+                KeyCode::Enter => {
+                    if let Some(item) = discovered_files.get(*selected_file_index) {
+                        let path = item.path.clone();
+                        *preview_loading = true;
+                        match Installer::inspect_only(&path) {
+                            Ok(meta) => {
+                                *preview_data = Some(meta);
+                                *selected_path = Some(path);
+                                *preview_error = None;
+                            }
+                            Err(e) => {
+                                *preview_error =
+                                    Some(format!("Could not inspect {}: {}", item.filename, e));
+                            }
+                        }
+                        *preview_loading = false;
+                    }
+                }
+                _ => {}
+            },
+            _ => match code {
+                KeyCode::Tab | KeyCode::Esc => {
+                    *is_manual_mode = false;
+                }
+                KeyCode::Backspace => {
+                    search_or_manual_path.pop();
+                    *preview_error = None;
+                }
+                KeyCode::Char(c) => {
+                    search_or_manual_path.push(c);
+                    *preview_error = None;
+                }
+                KeyCode::Enter => {
+                    let path_str = search_or_manual_path.trim();
+                    let path = PathBuf::from(path_str);
+                    if path.exists() {
+                        *preview_loading = true;
+                        match Installer::inspect_only(&path) {
+                            Ok(meta) => {
+                                *preview_data = Some(meta);
+                                *selected_path = Some(path);
+                                *preview_error = None;
+                            }
+                            Err(e) => {
+                                *preview_error = Some(format!("Failed to inspect: {}", e));
+                            }
+                        }
+                        *preview_loading = false;
+                    } else {
+                        *preview_error = Some(format!("File '{}' not found", path_str));
+                    }
+                }
+                _ => {}
+            },
         },
         ActiveModal::UpdateProgress { is_done, .. } => match code {
             KeyCode::Esc | KeyCode::Enter => {
@@ -471,17 +516,37 @@ async fn handle_key_event(
                 state.active_modal = ActiveModal::None;
             }
             KeyCode::Tab | KeyCode::Down => {
-                let max_fields = if *source_type_idx == 0 { 5 } else if *source_type_idx == 1 { 3 } else { 2 };
+                let max_fields = if *source_type_idx == 0 {
+                    5
+                } else if *source_type_idx == 1 {
+                    3
+                } else {
+                    2
+                };
                 *selected_field = (*selected_field + 1) % max_fields;
             }
             KeyCode::Up => {
-                let max_fields = if *source_type_idx == 0 { 5 } else if *source_type_idx == 1 { 3 } else { 2 };
-                *selected_field = if *selected_field == 0 { max_fields - 1 } else { *selected_field - 1 };
+                let max_fields = if *source_type_idx == 0 {
+                    5
+                } else if *source_type_idx == 1 {
+                    3
+                } else {
+                    2
+                };
+                *selected_field = if *selected_field == 0 {
+                    max_fields - 1
+                } else {
+                    *selected_field - 1
+                };
             }
             KeyCode::Char(' ') | KeyCode::Left | KeyCode::Right => {
                 if *selected_field == 0 {
                     if code == KeyCode::Left {
-                        *source_type_idx = if *source_type_idx == 0 { 3 } else { *source_type_idx - 1 };
+                        *source_type_idx = if *source_type_idx == 0 {
+                            3
+                        } else {
+                            *source_type_idx - 1
+                        };
                     } else {
                         *source_type_idx = (*source_type_idx + 1) % 4;
                     }
@@ -507,7 +572,13 @@ async fn handle_key_event(
                     }
                 }
                 _ => {
-                    let flag_field = if *source_type_idx == 0 { 4 } else if *source_type_idx == 1 { 2 } else { 1 };
+                    let flag_field = if *source_type_idx == 0 {
+                        4
+                    } else if *source_type_idx == 1 {
+                        2
+                    } else {
+                        1
+                    };
                     if *selected_field == flag_field {
                         extra_args.pop();
                     }
@@ -527,7 +598,13 @@ async fn handle_key_event(
                     }
                 }
                 _ => {
-                    let flag_field = if *source_type_idx == 0 { 4 } else if *source_type_idx == 1 { 2 } else { 1 };
+                    let flag_field = if *source_type_idx == 0 {
+                        4
+                    } else if *source_type_idx == 1 {
+                        2
+                    } else {
+                        1
+                    };
                     if *selected_field == flag_field {
                         extra_args.push(c);
                     }
@@ -556,7 +633,11 @@ async fn handle_key_event(
                                     host,
                                     owner,
                                     repo,
-                                    asset_pattern: if pattern.trim().is_empty() { None } else { Some(pattern.trim().to_string()) },
+                                    asset_pattern: if pattern.trim().is_empty() {
+                                        None
+                                    } else {
+                                        Some(pattern.trim().to_string())
+                                    },
                                     channel: chan,
                                 };
                             }
@@ -565,9 +646,13 @@ async fn handle_key_event(
                             // Direct URL
                             if !url.trim().is_empty() {
                                 if url.ends_with(".zsync") {
-                                    entry.update_source = UpdateSource::Zsync { url: url.trim().to_string() };
+                                    entry.update_source = UpdateSource::Zsync {
+                                        url: url.trim().to_string(),
+                                    };
                                 } else {
-                                    entry.update_source = UpdateSource::Url { url: url.trim().to_string() };
+                                    entry.update_source = UpdateSource::Url {
+                                        url: url.trim().to_string(),
+                                    };
                                 }
                             }
                         }
@@ -590,7 +675,8 @@ async fn handle_key_event(
                 }
 
                 if let Some(entry) = updated_entry {
-                    let _ = RegistryStorage::save(&state.paths.settings.registry_path, &state.registry);
+                    let _ =
+                        RegistryStorage::save(&state.paths.settings.registry_path, &state.registry);
                     state.log(format!("Saved configuration for {}", slug));
 
                     let tx_clone = event_tx.clone();

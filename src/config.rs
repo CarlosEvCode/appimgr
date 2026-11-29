@@ -18,7 +18,7 @@ impl Default for Settings {
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/tmp"));
         let config_dir = dirs::config_dir().unwrap_or_else(|| home.join(".config"));
         let data_dir = dirs::data_local_dir().unwrap_or_else(|| home.join(".local/share"));
-        
+
         let omarchy_appimage_dir = config_dir.join("omarchy").join("appimages");
         let applications_dir = home.join("Applications");
         let desktop_dir = data_dir.join("applications");
@@ -53,12 +53,21 @@ impl AppPaths {
             std::fs::create_dir_all(parent)
                 .with_context(|| format!("Failed to create directory: {:?}", parent))?;
         }
-        std::fs::create_dir_all(&settings.applications_dir)
-            .with_context(|| format!("Failed to create applications directory: {:?}", settings.applications_dir))?;
-        std::fs::create_dir_all(&settings.desktop_dir)
-            .with_context(|| format!("Failed to create desktop directory: {:?}", settings.desktop_dir))?;
-        std::fs::create_dir_all(&settings.icons_dir)
-            .with_context(|| format!("Failed to create icons directory: {:?}", settings.icons_dir))?;
+        std::fs::create_dir_all(&settings.applications_dir).with_context(|| {
+            format!(
+                "Failed to create applications directory: {:?}",
+                settings.applications_dir
+            )
+        })?;
+        std::fs::create_dir_all(&settings.desktop_dir).with_context(|| {
+            format!(
+                "Failed to create desktop directory: {:?}",
+                settings.desktop_dir
+            )
+        })?;
+        std::fs::create_dir_all(&settings.icons_dir).with_context(|| {
+            format!("Failed to create icons directory: {:?}", settings.icons_dir)
+        })?;
         std::fs::create_dir_all(&settings.bin_dir)
             .with_context(|| format!("Failed to create bin directory: {:?}", settings.bin_dir))?;
         Ok(())

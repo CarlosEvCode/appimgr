@@ -53,7 +53,11 @@ impl AppImageScanner {
         for (idx, (path, filename, size_bytes)) in raw_files.into_iter().enumerate() {
             let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("app");
             let norm_v = UpdateEngine::normalize_version(&filename);
-            let version = if norm_v.is_empty() { "latest".to_string() } else { norm_v };
+            let version = if norm_v.is_empty() {
+                "latest".to_string()
+            } else {
+                norm_v
+            };
 
             let mut slug_base = stem.to_string();
             if version != "latest" {
@@ -62,9 +66,16 @@ impl AppImageScanner {
                 }
             }
             let slug = Installer::slugify(&slug_base);
-            let final_slug = if slug.is_empty() { Installer::slugify(stem) } else { slug };
+            let final_slug = if slug.is_empty() {
+                Installer::slugify(stem)
+            } else {
+                slug
+            };
 
-            by_slug.entry(final_slug.clone()).or_default().push((idx, version.clone()));
+            by_slug
+                .entry(final_slug.clone())
+                .or_default()
+                .push((idx, version.clone()));
 
             analyzed.push(DiscoveredAppImage {
                 path,
@@ -84,7 +95,12 @@ impl AppImageScanner {
                 "latest".to_string()
             } else if t.starts_with('v') || t.starts_with('V') {
                 t.to_string()
-            } else if t.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
+            } else if t
+                .chars()
+                .next()
+                .map(|c| c.is_ascii_digit())
+                .unwrap_or(false)
+            {
                 format!("v{}", t)
             } else {
                 t.to_string()
@@ -95,7 +111,9 @@ impl AppImageScanner {
         for app in &mut analyzed {
             let canon = app.path.canonicalize().unwrap_or_else(|_| app.path.clone());
             let installed_entry = registry.apps.iter().find(|reg_app| {
-                reg_app.slug == app.slug || reg_app.appimage_path == canon || reg_app.appimage_path == app.path
+                reg_app.slug == app.slug
+                    || reg_app.appimage_path == canon
+                    || reg_app.appimage_path == app.path
             });
 
             if let Some(inst) = installed_entry {
@@ -119,7 +137,8 @@ impl AppImageScanner {
                 if let Some(siblings) = by_slug.get(&app.slug) {
                     if siblings.len() > 1 {
                         let is_highest = siblings.iter().all(|(_, sib_ver)| {
-                            sib_ver == &app.version || !UpdateEngine::is_newer_version(&app.version, sib_ver)
+                            sib_ver == &app.version
+                                || !UpdateEngine::is_newer_version(&app.version, sib_ver)
                         });
                         if is_highest {
                             app.status_label = format!("[New: {}] ★ (Latest)", app_v);
@@ -162,7 +181,10 @@ impl AppImageScanner {
             .filter_entry(|e| {
                 let name = e.file_name().to_string_lossy();
                 if e.file_type().is_dir() {
-                    return !name.starts_with('.') && name != "node_modules" && name != "target" && name != ".cache";
+                    return !name.starts_with('.')
+                        && name != "node_modules"
+                        && name != "target"
+                        && name != ".cache";
                 }
                 true
             })

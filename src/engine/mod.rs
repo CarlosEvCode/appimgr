@@ -7,4 +7,3 @@ pub mod scanner;
 pub mod updater;
 pub mod wrapper;
 pub mod zsync;
-

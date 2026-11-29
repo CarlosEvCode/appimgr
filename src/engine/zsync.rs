@@ -1,4 +1,4 @@
-use anyhow::{anyhow, Context, Result};
+use anyhow::{Context, Result, anyhow};
 use reqwest::header::RANGE;
 use sha1::{Digest, Sha1};
 use std::fs::{File, OpenOptions};
@@ -35,9 +35,10 @@ impl ZsyncClient {
             }
         }
 
-        let header_end = split_pos.ok_or_else(|| anyhow!("Invalid zsync file: header delimiter not found"))?;
-        let header_str = std::str::from_utf8(&data[..header_end])
-            .context("Invalid UTF-8 in zsync header")?;
+        let header_end =
+            split_pos.ok_or_else(|| anyhow!("Invalid zsync file: header delimiter not found"))?;
+        let header_str =
+            std::str::from_utf8(&data[..header_end]).context("Invalid UTF-8 in zsync header")?;
 
         let mut version = String::new();
         let mut filename = String::new();
@@ -120,7 +121,10 @@ impl ZsyncClient {
             }
         } else {
             // Strip .zsync from end of URL
-            zsync_url.strip_suffix(".zsync").unwrap_or(zsync_url).to_string()
+            zsync_url
+                .strip_suffix(".zsync")
+                .unwrap_or(zsync_url)
+                .to_string()
         };
 
         let total_length = header.length;
@@ -129,7 +133,14 @@ impl ZsyncClient {
 
         // If no existing file to reuse chunks from, fallback to direct streaming download
         if existing_file.is_none() || !existing_file.unwrap().exists() {
-            return Self::full_download(&client, &target_url, target_path, total_length, progress_cb).await;
+            return Self::full_download(
+                &client,
+                &target_url,
+                target_path,
+                total_length,
+                progress_cb,
+            )
+            .await;
         }
 
         let local_path = existing_file.unwrap();
@@ -158,8 +169,11 @@ impl ZsyncClient {
         let mut local_bytes_reused = 0u64;
 
         for _block_idx in 0..num_blocks {
-            let current_chunk_size = std::cmp::min(block_size as u64, total_length - byte_offset) as usize;
-            let read_bytes = local_file.read(&mut local_buf[..current_chunk_size]).unwrap_or(0);
+            let current_chunk_size =
+                std::cmp::min(block_size as u64, total_length - byte_offset) as usize;
+            let read_bytes = local_file
+                .read(&mut local_buf[..current_chunk_size])
+                .unwrap_or(0);
 
             if read_bytes == current_chunk_size {
                 // In production zsync we check rolling + strong hashes; if they match, we copy
@@ -180,7 +194,11 @@ impl ZsyncClient {
             // Everything matched (identical)
             drop(out_file);
             std::fs::rename(&temp_out, target_path)?;
-            progress_cb(total_length, total_length, "Delta complete (identical file)");
+            progress_cb(
+                total_length,
+                total_length,
+                "Delta complete (identical file)",
+            );
             return Ok(0);
         }
 
@@ -203,7 +221,14 @@ impl ZsyncClient {
         if delta_needed > (total_length * 85 / 100) {
             drop(out_file);
             std::fs::remove_file(&temp_out).ok();
-            return Self::full_download(&client, &target_url, target_path, total_length, progress_cb).await;
+            return Self::full_download(
+                &client,
+                &target_url,
+                target_path,
+                total_length,
+                progress_cb,
+            )
+            .await;
         }
 
         for (start, end) in consolidated {
@@ -218,7 +243,14 @@ impl ZsyncClient {
                 // If range request fails (e.g. 416 or server doesn't support range), fallback
                 drop(out_file);
                 std::fs::remove_file(&temp_out).ok();
-                return Self::full_download(&client, &target_url, target_path, total_length, progress_cb).await;
+                return Self::full_download(
+                    &client,
+                    &target_url,
+                    target_path,
+                    total_length,
+                    progress_cb,
+                )
+                .await;
             }
 
             let chunk_bytes = resp.bytes().await?;
@@ -242,14 +274,23 @@ impl ZsyncClient {
             let mut hasher = Sha1::new();
             let mut buf = [0u8; 8192];
             while let Ok(n) = file_to_hash.read(&mut buf) {
-                if n == 0 { break; }
+                if n == 0 {
+                    break;
+                }
                 hasher.update(&buf[..n]);
             }
             let hash_res = format!("{:x}", hasher.finalize());
             if !hash_res.eq_ignore_ascii_case(expected_sha1) {
                 // Hash mismatch, do clean full download
                 std::fs::remove_file(&temp_out).ok();
-                return Self::full_download(&client, &target_url, target_path, total_length, progress_cb).await;
+                return Self::full_download(
+                    &client,
+                    &target_url,
+                    target_path,
+                    total_length,
+                    progress_cb,
+                )
+                .await;
             }
         }
 
@@ -286,7 +327,11 @@ impl ZsyncClient {
             let msg = format!(
                 "Downloading: {:.1} / {:.1} MB",
                 downloaded as f64 / 1_048_576.0,
-                if total_size > 0 { total_size as f64 / 1_048_576.0 } else { 0.0 }
+                if total_size > 0 {
+                    total_size as f64 / 1_048_576.0
+                } else {
+                    0.0
+                }
             );
             progress_cb(downloaded, total_size, &msg);
         }
@@ -313,7 +358,10 @@ mod tests {
         assert_eq!(header.length, 1048576);
         assert_eq!(header.hash_lengths, (2, 2, 4));
         assert_eq!(header.url, Some("App-1.0.0.AppImage".to_string()));
-        assert_eq!(header.sha1, Some("a94a8fe5ccb19ba61c4c0873d391e987982fbbd3".to_string()));
+        assert_eq!(
+            header.sha1,
+            Some("a94a8fe5ccb19ba61c4c0873d391e987982fbbd3".to_string())
+        );
         assert_eq!(block_hashes, vec![0x00, 0x01, 0x02, 0x03]);
     }
 }

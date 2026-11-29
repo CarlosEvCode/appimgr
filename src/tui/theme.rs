@@ -99,21 +99,81 @@ impl Theme {
         let is_dark = raw.mode.as_deref().unwrap_or("dark") != "light";
 
         Self {
-            accent: raw.accent.as_deref().and_then(parse_hex).unwrap_or(default.accent),
-            selection_bg: raw.selection.as_deref().and_then(parse_hex).unwrap_or(default.selection_bg),
-            selection_fg: raw.selection_foreground.as_deref().and_then(parse_hex).unwrap_or(default.selection_fg),
-            muted: raw.muted.as_deref().and_then(parse_hex).unwrap_or(default.muted),
-            background: raw.background.as_deref().and_then(parse_hex).unwrap_or(default.background),
-            lighter_bg: raw.lighter_background.as_deref().and_then(parse_hex).unwrap_or(default.lighter_bg),
-            foreground: raw.foreground.as_deref().and_then(parse_hex).unwrap_or(default.foreground),
-            dark_fg: raw.dark_foreground.as_deref().and_then(parse_hex).unwrap_or(default.dark_fg),
-            bright_fg: raw.bright_foreground.as_deref().and_then(parse_hex).unwrap_or(default.bright_fg),
-            red: raw.red.as_deref().and_then(parse_hex).unwrap_or(default.red),
-            green: raw.green.as_deref().and_then(parse_hex).unwrap_or(default.green),
-            yellow: raw.yellow.as_deref().and_then(parse_hex).unwrap_or(default.yellow),
-            blue: raw.blue.as_deref().and_then(parse_hex).unwrap_or(default.blue),
-            cyan: raw.cyan.as_deref().and_then(parse_hex).unwrap_or(default.cyan),
-            magenta: raw.magenta.as_deref().and_then(parse_hex).unwrap_or(default.magenta),
+            accent: raw
+                .accent
+                .as_deref()
+                .and_then(parse_hex)
+                .unwrap_or(default.accent),
+            selection_bg: raw
+                .selection
+                .as_deref()
+                .and_then(parse_hex)
+                .unwrap_or(default.selection_bg),
+            selection_fg: raw
+                .selection_foreground
+                .as_deref()
+                .and_then(parse_hex)
+                .unwrap_or(default.selection_fg),
+            muted: raw
+                .muted
+                .as_deref()
+                .and_then(parse_hex)
+                .unwrap_or(default.muted),
+            background: raw
+                .background
+                .as_deref()
+                .and_then(parse_hex)
+                .unwrap_or(default.background),
+            lighter_bg: raw
+                .lighter_background
+                .as_deref()
+                .and_then(parse_hex)
+                .unwrap_or(default.lighter_bg),
+            foreground: raw
+                .foreground
+                .as_deref()
+                .and_then(parse_hex)
+                .unwrap_or(default.foreground),
+            dark_fg: raw
+                .dark_foreground
+                .as_deref()
+                .and_then(parse_hex)
+                .unwrap_or(default.dark_fg),
+            bright_fg: raw
+                .bright_foreground
+                .as_deref()
+                .and_then(parse_hex)
+                .unwrap_or(default.bright_fg),
+            red: raw
+                .red
+                .as_deref()
+                .and_then(parse_hex)
+                .unwrap_or(default.red),
+            green: raw
+                .green
+                .as_deref()
+                .and_then(parse_hex)
+                .unwrap_or(default.green),
+            yellow: raw
+                .yellow
+                .as_deref()
+                .and_then(parse_hex)
+                .unwrap_or(default.yellow),
+            blue: raw
+                .blue
+                .as_deref()
+                .and_then(parse_hex)
+                .unwrap_or(default.blue),
+            cyan: raw
+                .cyan
+                .as_deref()
+                .and_then(parse_hex)
+                .unwrap_or(default.cyan),
+            magenta: raw
+                .magenta
+                .as_deref()
+                .and_then(parse_hex)
+                .unwrap_or(default.magenta),
             is_dark,
         }
     }
