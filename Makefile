@@ -3,17 +3,18 @@
 BIN_NAME := appimgr
 PREFIX ?= $(HOME)/.local
 BIN_DIR := $(PREFIX)/bin
+CARGO ?= cargo
 
 all: build
 
 build:
-	cargo build
+	$(CARGO) build
 
 release:
-	cargo build --release
+	$(CARGO) build --release
 
 test:
-	cargo test
+	$(CARGO) test
 
 install: release
 	install -d $(BIN_DIR)
@@ -25,4 +26,4 @@ uninstall:
 	rm -f $(BIN_DIR)/$(BIN_NAME)
 
 clean:
-	cargo clean
+	$(CARGO) clean
