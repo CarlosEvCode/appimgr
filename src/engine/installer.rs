@@ -394,12 +394,16 @@ impl Installer {
 
     /// Rebuild integration for an existing entry. This is useful for entries
     /// created by older versions that could not extract metadata from a
-    /// relative source path.
+    /// relative source path. It also migrates legacy long directory names to
+    /// the compact application ID.
     pub fn repair(slug: &str, paths: &AppPaths) -> Result<AppEntry> {
         let mut registry = RegistryStorage::load(&paths.settings.registry_path)?;
-        let entry = registry
-            .find_by_slug_mut(slug)
+        let position = registry
+            .apps
+            .iter()
+            .position(|app| app.slug == slug)
             .ok_or_else(|| anyhow!("AppImage '{}' not found in registry", slug))?;
+        let mut entry = registry.apps[position].clone();
 
         let metadata = Self::inspect_only(&entry.appimage_path)?;
         let extracted = AppImageExtractor::extract_metadata(&entry.appimage_path)?;
@@ -409,6 +413,11 @@ impl Installer {
         if metadata.update_source != UpdateSource::None {
             entry.update_source = metadata.update_source;
         }
+
+        let old_wrapper = entry.wrapper_path.clone();
+        let old_desktop = entry.desktop_path.clone();
+        let old_icon = entry.icon_path.clone();
+        Self::migrate_to_compact_layout(&mut entry, paths)?;
 
         if let (Some(bytes), Some(extension)) = (extracted.icon_bytes, extracted.icon_extension) {
             let icon = DesktopIntegrator::install_icon(
@@ -420,8 +429,14 @@ impl Installer {
             entry.icon_path = Some(icon);
         }
 
+        if old_icon.as_ref() != entry.icon_path.as_ref() {
+            if let Some(icon) = old_icon {
+                let _ = fs::remove_file(icon);
+            }
+        }
+
         entry.updated_at = Utc::now();
-        WrapperGenerator::generate(entry, &entry.wrapper_path)?;
+        WrapperGenerator::generate(&entry, &entry.wrapper_path)?;
         let app_dir = paths.app_dir(&entry.slug);
         DesktopIntegrator::clean_stray_desktop_entries(
             &paths.settings.desktop_dir,
@@ -430,11 +445,75 @@ impl Installer {
             &entry.wrapper_path,
             Some(&entry.desktop_path),
         );
-        DesktopIntegrator::generate_desktop_entry(entry, &entry.desktop_path)?;
+        DesktopIntegrator::generate_desktop_entry(&entry, &entry.desktop_path)?;
+        if old_wrapper != entry.wrapper_path {
+            let _ = fs::remove_file(old_wrapper);
+        }
+        if old_desktop != entry.desktop_path {
+            let _ = fs::remove_file(old_desktop);
+        }
 
         let repaired = entry.clone();
+        registry.apps[position] = repaired.clone();
         RegistryStorage::save(&paths.settings.registry_path, &registry)?;
         Ok(repaired)
+    }
+
+    fn migrate_to_compact_layout(entry: &mut AppEntry, paths: &AppPaths) -> Result<()> {
+        if entry.slug == entry.id {
+            return Ok(());
+        }
+        Self::validate_slug(&entry.id)?;
+
+        let old_dir = paths.app_dir(&entry.slug);
+        let new_dir = paths.app_dir(&entry.id);
+        if new_dir.exists() {
+            return Err(anyhow!(
+                "Cannot migrate '{}' to ID '{}': {:?} already exists",
+                entry.slug,
+                entry.id,
+                new_dir
+            ));
+        }
+        fs::rename(&old_dir, &new_dir).with_context(|| {
+            format!(
+                "Failed to migrate AppImage directory from {:?} to {:?}",
+                old_dir, new_dir
+            )
+        })?;
+
+        let old_filename = entry
+            .appimage_path
+            .file_name()
+            .ok_or_else(|| anyhow!("Managed AppImage path has no filename"))?
+            .to_os_string();
+        let moved_appimage = new_dir.join(&old_filename);
+        let version = if entry.version.is_empty() {
+            "latest"
+        } else {
+            &entry.version
+        };
+        let new_filename = format!("{}-{}.AppImage", entry.id, version);
+        let new_appimage = new_dir.join(&new_filename);
+        if moved_appimage != new_appimage {
+            fs::rename(&moved_appimage, &new_appimage)?;
+        }
+
+        if let Some(backup) = &entry.backup_path {
+            if let Some(filename) = backup.file_name() {
+                entry.backup_path = Some(new_dir.join(filename));
+            }
+        }
+
+        let current = new_dir.join("current");
+        let _ = fs::remove_file(&current);
+        symlink(&new_filename, &current)?;
+
+        entry.slug = entry.id.clone();
+        entry.appimage_path = new_appimage;
+        entry.wrapper_path = paths.wrapper_path(&entry.slug);
+        entry.desktop_path = paths.desktop_path(&entry.slug);
+        Ok(())
     }
 }
 

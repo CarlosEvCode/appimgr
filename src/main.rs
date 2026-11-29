@@ -151,13 +151,27 @@ async fn main() -> Result<()> {
             } else {
                 println!("AppImage Details: {}", app.name);
                 println!("  ID:             {}", app.id);
-                println!("  Version:        {}", app.version);
+                println!(
+                    "  Version:        {}",
+                    if app.version.is_empty() {
+                        "—"
+                    } else {
+                        &app.version
+                    }
+                );
                 println!("  AppImage Path:  {:?}", app.appimage_path);
                 println!("  Launcher:       {:?}", app.wrapper_path);
                 println!("  Desktop Entry:  {:?}", app.desktop_path);
                 println!("  Icon:           {:?}", app.icon_path);
                 println!("  Categories:     {}", app.categories.join(", "));
-                println!("  Launch Flags:   {}", app.exec_args.join(" "));
+                println!(
+                    "  Launch Flags:   {}",
+                    if app.exec_args.is_empty() {
+                        "(none)".to_string()
+                    } else {
+                        app.exec_args.join(" ")
+                    }
+                );
                 println!("  Sandboxed:      {}", app.sandboxed);
                 println!("  Update Source:  {:?}", app.update_source);
             }
