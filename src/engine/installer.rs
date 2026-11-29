@@ -388,6 +388,51 @@ impl Installer {
 
         Ok(updated_entry)
     }
+
+    /// Rebuild integration for an existing entry. This is useful for entries
+    /// created by older versions that could not extract metadata from a
+    /// relative source path.
+    pub fn repair(slug: &str, paths: &AppPaths) -> Result<AppEntry> {
+        let mut registry = RegistryStorage::load(&paths.settings.registry_path)?;
+        let entry = registry
+            .find_by_slug_mut(slug)
+            .ok_or_else(|| anyhow!("AppImage '{}' not found in registry", slug))?;
+
+        let metadata = Self::inspect_only(&entry.appimage_path)?;
+        let extracted = AppImageExtractor::extract_metadata(&entry.appimage_path)?;
+
+        entry.name = metadata.name;
+        entry.categories = metadata.categories;
+        if metadata.update_source != UpdateSource::None {
+            entry.update_source = metadata.update_source;
+        }
+
+        if let (Some(bytes), Some(extension)) = (extracted.icon_bytes, extracted.icon_extension) {
+            let icon = DesktopIntegrator::install_icon(
+                &paths.settings.icons_dir,
+                &entry.slug,
+                &bytes,
+                &extension,
+            )?;
+            entry.icon_path = Some(icon);
+        }
+
+        entry.updated_at = Utc::now();
+        WrapperGenerator::generate(entry, &entry.wrapper_path)?;
+        let app_dir = paths.app_dir(&entry.slug);
+        DesktopIntegrator::clean_stray_desktop_entries(
+            &paths.settings.desktop_dir,
+            &entry.slug,
+            &app_dir,
+            &entry.wrapper_path,
+            Some(&entry.desktop_path),
+        );
+        DesktopIntegrator::generate_desktop_entry(entry, &entry.desktop_path)?;
+
+        let repaired = entry.clone();
+        RegistryStorage::save(&paths.settings.registry_path, &registry)?;
+        Ok(repaired)
+    }
 }
 
 #[cfg(test)]

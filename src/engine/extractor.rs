@@ -24,13 +24,19 @@ pub struct AppImageExtractor;
 
 impl AppImageExtractor {
     pub fn extract_metadata(appimage_path: &Path) -> Result<ExtractedMetadata> {
+        // Extraction happens in a temporary working directory. Resolve the
+        // AppImage first so a perfectly valid relative path keeps working.
+        let executable_path = appimage_path
+            .canonicalize()
+            .with_context(|| format!("Could not resolve AppImage path {:?}", appimage_path))?;
+
         // Ensure file is executable so we can run --appimage-extract
-        if let Ok(metadata) = fs::metadata(appimage_path) {
+        if let Ok(metadata) = fs::metadata(&executable_path) {
             let mut permissions = metadata.permissions();
             let mode = permissions.mode();
             if mode & 0o111 == 0 {
                 permissions.set_mode(mode | 0o755);
-                fs::set_permissions(appimage_path, permissions).ok();
+                fs::set_permissions(&executable_path, permissions).ok();
             }
         }
 
@@ -39,7 +45,7 @@ impl AppImageExtractor {
         let temp_path = temp_dir.path();
 
         // Run --appimage-extract in temp_path with silenced stdout/stderr to protect TUI
-        let _ = Command::new(appimage_path)
+        let _ = Command::new(&executable_path)
             .arg("--appimage-extract")
             .current_dir(temp_path)
             .env("APPIMAGE_SILENT", "1")

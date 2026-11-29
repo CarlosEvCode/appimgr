@@ -55,6 +55,9 @@ pub enum Commands {
     /// Rollback an application to its previous version (.bak)
     Rollback(RollbackArgs),
 
+    /// Re-extract metadata, icon, and desktop integration for an installed AppImage
+    Repair(RepairArgs),
+
     /// Remove appimgr itself; --purge also removes every managed AppImage
     Uninstall(UninstallArgs),
 }
@@ -152,6 +155,12 @@ pub struct RemoveArgs {
 #[derive(Debug, Args)]
 pub struct RollbackArgs {
     /// Application slug to rollback
+    pub slug: String,
+}
+
+#[derive(Debug, Args)]
+pub struct RepairArgs {
+    /// Application slug
     pub slug: String,
 }
 

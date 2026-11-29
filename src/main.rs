@@ -275,6 +275,18 @@ async fn main() -> Result<()> {
                 process::exit(1);
             }
         },
+        Some(Commands::Repair(args)) => match Installer::repair(&args.slug, &paths) {
+            Ok(entry) => {
+                println!("✔ Repaired integration for '{}'", entry.name);
+                if let Some(icon) = entry.icon_path {
+                    println!("  Icon: {:?}", icon);
+                }
+            }
+            Err(e) => {
+                eprintln!("❌ Repair failed: {}", e);
+                process::exit(1);
+            }
+        },
         Some(Commands::Uninstall(args)) => {
             if args.purge && !args.yes {
                 return Err(anyhow!(
