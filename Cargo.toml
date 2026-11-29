@@ -1,9 +1,9 @@
 [package]
-name = "omarchy-appimage"
+name = "appimgr"
 version = "0.1.0"
 edition = "2024"
-authors = ["EvCode <evcode@omarchy.org>"]
-description = "Modern, blazing-fast native AppImage Manager & Updater for Omarchy and Linux"
+authors = ["EvCode"]
+description = "Fast terminal AppImage manager and updater for Linux"
 license = "MIT"
 
 [dependencies]

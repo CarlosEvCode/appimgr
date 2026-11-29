@@ -139,7 +139,7 @@ impl UpdateEngine {
             }
             UpdateSource::Zsync { url } => {
                 let client = reqwest::Client::builder()
-                    .user_agent("omarchy-appimage/0.1.0")
+                    .user_agent("appimgr/0.1.0")
                     .timeout(std::time::Duration::from_secs(10))
                     .build()?;
                 let resp = client.get(url).send().await?;
@@ -198,7 +198,7 @@ impl UpdateEngine {
             }
             UpdateSource::Url { url } => {
                 let client = reqwest::Client::builder()
-                    .user_agent("omarchy-appimage/0.1.0")
+                    .user_agent("appimgr/0.1.0")
                     .timeout(std::time::Duration::from_secs(10))
                     .build()?;
                 let mut latest_version = "Direct URL".to_string();
@@ -441,7 +441,7 @@ impl UpdateEngine {
         channel: crate::models::ReleaseChannel,
     ) -> Result<(GithubRelease, Option<String>)> {
         let client = reqwest::Client::builder()
-            .user_agent("omarchy-appimage/0.1.0")
+            .user_agent("appimgr/0.1.0")
             .build()?;
 
         let is_custom_forge = host
@@ -782,7 +782,7 @@ impl UpdateEngine {
             .await?;
         } else if let Some(ref direct_url) = check.download_url {
             let client = reqwest::Client::builder()
-                .user_agent("omarchy-appimage/0.1.0")
+                .user_agent("appimgr/0.1.0")
                 .build()?;
             ZsyncClient::full_download(
                 &client,

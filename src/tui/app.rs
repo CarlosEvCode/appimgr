@@ -64,7 +64,7 @@ pub struct AppState {
 impl AppState {
     pub fn new(paths: AppPaths) -> Result<Self> {
         let registry = RegistryStorage::load(&paths.settings.registry_path).unwrap_or_default();
-        let theme = Theme::load_omarchy_theme();
+        let theme = Theme::load_system_theme();
         let mut app = Self {
             paths,
             registry,
@@ -95,7 +95,7 @@ impl AppState {
             );
         }
 
-        app.log("omarchy-appimage ready.");
+        app.log("appimgr ready.");
         Ok(app)
     }
 
@@ -114,7 +114,7 @@ impl AppState {
     }
 
     pub fn reload_theme(&mut self) {
-        self.theme = Theme::load_omarchy_theme();
+        self.theme = Theme::load_system_theme();
     }
 
     pub fn reload_registry(&mut self) {

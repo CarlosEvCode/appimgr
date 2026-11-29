@@ -1,9 +1,9 @@
-# omarchy-appimage
+# appimgr
 
-> A modern, blazing-fast native AppImage Manager & Updater for Omarchy and Linux.
+> A fast, native terminal AppImage manager and updater for Linux.
 
 ## Highlights
-- **Modern TUI**: Built with rich aesthetics, smooth keyboard navigation, and themes that match Omarchy.
+- **Modern TUI**: Rich keyboard navigation and a terminal-friendly adaptive theme.
 - **Delta Updates**: Full support for `.zsync` embedded in AppImage `.upd_info` ELF sections.
 - **GitHub Releases Integration**: Automatic version checking and updates directly from GitHub.
 - **Desktop Integration**: Automatic icon extraction, category assignment, and `.desktop` registration.
@@ -13,17 +13,29 @@
 
 ```bash
 make release install
-omarchy-appimage                 # abre la interfaz TUI
-omarchy-appimage scan            # encuentra AppImages sin gestionar
-omarchy-appimage install ~/Downloads/App.AppImage
-omarchy-appimage list
-omarchy-appimage check
-omarchy-appimage update --all
+appimgr                           # abre la interfaz TUI
+appimgr scan                      # encuentra AppImages sin gestionar
+appimgr install ~/Downloads/App.AppImage
+appimgr list
+appimgr check
+appimgr update --all
 ```
 
 Cada aplicación se guarda en `~/Applications/<slug>/`, se expone mediante un
 wrapper en `~/.local/bin/` y recibe una entrada en el menú de escritorio. La
-actualización conserva una copia `.bak` para `omarchy-appimage rollback <slug>`.
+actualización conserva una copia `.bak` para `appimgr rollback <slug>`.
 
-`cargo` debe estar en el `PATH` para usar el Makefile; en una instalación Rust
-estándar de Omarchy basta con abrir una nueva terminal o añadir `~/.cargo/bin`.
+Los datos se guardan en `~/.config/appimgr/registry.json`. Al ejecutarse por
+primera vez, appimgr migra automáticamente el registro de versiones anteriores.
+
+## Instalación y desinstalación
+
+```bash
+make install                     # instala ~/.local/bin/appimgr
+make uninstall                   # elimina solo el ejecutable
+appimgr uninstall                # igual: conserva tus AppImages
+appimgr uninstall --purge --yes  # elimina ejecutable, datos y AppImages gestionados
+```
+
+`cargo` debe estar en el `PATH` para usar el Makefile. En una instalación Rust
+estándar normalmente basta con abrir una nueva terminal o añadir `~/.cargo/bin`.

@@ -1,6 +1,6 @@
-.PHONY: all build release test clean install
+.PHONY: all build release test clean install uninstall
 
-BIN_NAME := omarchy-appimage
+BIN_NAME := appimgr
 PREFIX ?= $(HOME)/.local
 BIN_DIR := $(PREFIX)/bin
 
@@ -18,6 +18,11 @@ test:
 install: release
 	install -d $(BIN_DIR)
 	install -m 755 target/release/$(BIN_NAME) $(BIN_DIR)/$(BIN_NAME)
+
+# Removes only the executable. Managed AppImages are deliberately preserved.
+# Run `appimgr uninstall --purge --yes` to remove the executable and all data.
+uninstall:
+	rm -f $(BIN_DIR)/$(BIN_NAME)
 
 clean:
 	cargo clean

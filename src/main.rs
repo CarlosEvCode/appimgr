@@ -15,8 +15,8 @@ use std::process;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let paths = AppPaths::new()?;
     let cli = Cli::parse();
+    let paths = AppPaths::new()?;
 
     match cli.command {
         None => {
@@ -64,7 +64,7 @@ async fn main() -> Result<()> {
             if args.json {
                 println!("{}", serde_json::to_string_pretty(&registry.apps)?);
             } else if registry.apps.is_empty() {
-                println!("No AppImages currently managed by omarchy-appimage.");
+                println!("No AppImages currently managed by appimgr.");
             } else {
                 println!(
                     "{:<20} {:<12} {:<15} {:<10}",
@@ -275,6 +275,42 @@ async fn main() -> Result<()> {
                 process::exit(1);
             }
         },
+        Some(Commands::Uninstall(args)) => {
+            if args.purge && !args.yes {
+                return Err(anyhow!(
+                    "Refusing to remove managed AppImages without confirmation. Re-run with --purge --yes."
+                ));
+            }
+
+            if args.purge {
+                let registry = RegistryStorage::load(&paths.settings.registry_path)?;
+                for slug in registry
+                    .apps
+                    .iter()
+                    .map(|app| app.slug.clone())
+                    .collect::<Vec<_>>()
+                {
+                    Installer::uninstall(&slug, &paths)?;
+                }
+                if let Some(config_dir) = paths.settings.registry_path.parent() {
+                    let _ = std::fs::remove_dir(config_dir);
+                }
+                println!("Removed appimgr and all managed AppImages.");
+            } else {
+                println!("Managed AppImages were preserved. Use --purge --yes to remove them too.");
+            }
+
+            let installed_binary = paths.settings.bin_dir.join("appimgr");
+            if std::env::current_exe().ok().as_deref() == Some(installed_binary.as_path()) {
+                std::fs::remove_file(&installed_binary)?;
+                println!("Removed {:?}.", installed_binary);
+            } else {
+                println!(
+                    "This executable is not installed at {:?}; remove it with `make uninstall` from the source tree.",
+                    installed_binary
+                );
+            }
+        }
     }
 
     Ok(())

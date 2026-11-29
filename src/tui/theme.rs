@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 #[allow(dead_code)]
 #[derive(Debug, Clone, Deserialize, Default)]
-pub struct OmarchyColorsRaw {
+pub struct ColorsRaw {
     pub mode: Option<String>,
     pub accent: Option<String>,
     pub selection: Option<String>,
@@ -73,9 +73,10 @@ impl Default for Theme {
 }
 
 impl Theme {
-    pub fn load_omarchy_theme() -> Self {
+    pub fn load_system_theme() -> Self {
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("/home/evcode"));
         let candidate_paths = [
+            home.join(".config/appimgr/colors.toml"),
             home.join(".local/state/omarchy/current/theme/colors.toml"),
             home.join(".config/omarchy/themes/aether/colors.toml"),
             home.join(".config/aether/theme/colors.toml"),
@@ -84,7 +85,7 @@ impl Theme {
         for path in &candidate_paths {
             if path.exists() {
                 if let Ok(content) = fs::read_to_string(path) {
-                    if let Ok(raw) = toml::from_str::<OmarchyColorsRaw>(&content) {
+                    if let Ok(raw) = toml::from_str::<ColorsRaw>(&content) {
                         return Self::from_raw(raw);
                     }
                 }
@@ -94,7 +95,7 @@ impl Theme {
         Self::default()
     }
 
-    fn from_raw(raw: OmarchyColorsRaw) -> Self {
+    fn from_raw(raw: ColorsRaw) -> Self {
         let default = Self::default();
         let is_dark = raw.mode.as_deref().unwrap_or("dark") != "light";
 

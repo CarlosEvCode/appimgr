@@ -2,8 +2,8 @@ use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
-#[command(name = "omarchy-appimage")]
-#[command(about = "Modern, blazing-fast AppImage Manager & Updater for Omarchy and Linux", long_about = None)]
+#[command(name = "appimgr")]
+#[command(about = "Fast terminal AppImage manager and updater for Linux", long_about = None)]
 #[command(version)]
 pub struct Cli {
     #[command(subcommand)]
@@ -38,6 +38,9 @@ pub enum Commands {
 
     /// Rollback an application to its previous version (.bak)
     Rollback(RollbackArgs),
+
+    /// Remove appimgr itself; --purge also removes every managed AppImage
+    Uninstall(UninstallArgs),
 }
 
 #[derive(Debug, Args)]
@@ -134,4 +137,15 @@ pub struct RemoveArgs {
 pub struct RollbackArgs {
     /// Application slug to rollback
     pub slug: String,
+}
+
+#[derive(Debug, Args)]
+pub struct UninstallArgs {
+    /// Remove managed AppImages, desktop entries, wrappers, icons, and registry data
+    #[arg(long)]
+    pub purge: bool,
+
+    /// Confirm the destructive --purge operation
+    #[arg(long, requires = "purge")]
+    pub yes: bool,
 }

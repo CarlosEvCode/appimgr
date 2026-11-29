@@ -3,7 +3,7 @@
 ## 1. Design Aesthetics & Visual Goals
 The TUI must look as polished and modern as `lazygit`, `yazi`, and `btop`:
 - High contrast, crisp borders with rounded corners (using Unicode box-drawing characters: `╭─╮`, `│ │`, `╰─╯`).
-- Theme auto-sync: detects whether the terminal / Omarchy environment is dark or light, using Omarchy accent colors (e.g. Cyan/Purple/Blue accents).
+- Theme auto-sync: reads an optional `~/.config/appimgr/colors.toml` palette and otherwise uses a high-contrast terminal palette.
 - Smooth keyboard navigation (Vim keybindings `j/k`, `h/l`, `/` filter, `Tab` switching panels).
 - Responsive layout adapting to compact (80x24) and wide terminals.
 
@@ -13,7 +13,7 @@ The TUI must look as polished and modern as `lazygit`, `yazi`, and `btop`:
 
 ### 2.1 Dashboard View (Main Window)
 ```
-╭─ Omarchy AppImage Manager v0.1.0 ────────────────────── [?] Help ── [q] Quit ─╮
+╭─ appimgr — AppImage Manager v0.1.0 ──────────────────── [?] Help ── [q] Quit ─╮
 │                                                                               │
 │ ╭── Installed AppImages (6) ────────────╮ ╭── App Details: Obsidian ────────╮ │
 │ │  ● Obsidian        v1.6.7    [Up to date]│ │ Version:      1.6.7             │ │

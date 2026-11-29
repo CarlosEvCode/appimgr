@@ -1,7 +1,7 @@
-# Omarchy AppImage Manager — System Architecture & Technical Specification
+# appimgr — System Architecture & Technical Specification
 
 ## 1. Overview & Vision
-`omarchy-appimage` is a lightweight, blazing-fast, and visually stunning native AppImage manager built for Linux (specifically optimized for Omarchy / Hyprland / Quickshell environments).
+`appimgr` is a lightweight native AppImage manager built for Linux terminals and desktop environments.
 
 It bridges the power of **Gear Lever** (automatic metadata extraction, `.upd_info` inspection, delta `.zsync` updates, GitHub Releases fallback, custom launch flags, and sandboxing) with modern terminal craftsmanship (**Ratatui** / **Rust** or **Bubble Tea** / **Go**).
 
@@ -35,7 +35,7 @@ It bridges the power of **Gear Lever** (automatic metadata extraction, `.upd_inf
 │  • Launchers:      `~/.local/bin/<slug>`                               │
 │  • Desktop files:  `~/.local/share/applications/<slug>.desktop`        │
 │  • Icons:          `~/.local/share/icons/hicolor/...`                  │
-│  • State Registry: `~/.config/omarchy/appimages/registry.json`         │
+│  • State Registry: `~/.config/appimgr/registry.json`                   │
 └────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -57,7 +57,7 @@ It bridges the power of **Gear Lever** (automatic metadata extraction, `.upd_inf
 
 ## 4. File Layout & Directories
 ```text
-~/.config/omarchy/appimages/
+~/.config/appimgr/
 ├── registry.json             # Database of installed AppImages and configurations
 └── settings.toml             # User preferences (download dir, sandbox defaults, etc.)
 

@@ -7,7 +7,7 @@
 - [ ] Implement Metadata Extractor:
   - Extraction of internal `.desktop` and highest-resolution icon.
 - [ ] Implement Registry DB:
-  - Atomic read/write of `~/.config/omarchy/appimages/registry.json`.
+  - Atomic read/write of `~/.config/appimgr/registry.json`.
 - [ ] Implement Wrapper & Desktop Generator:
   - Creation of `~/.local/bin/<slug>` and `~/.local/share/applications/<slug>.desktop`.
 
@@ -29,4 +29,4 @@
 ## Phase 4: CLI Interface & System Packaging
 - [ ] Argument parsing (`clap` for Rust or `cobra` for Go).
 - [ ] `--json` output for all query commands.
-- [ ] Makefile / PKGBUILD for Omarchy packaging.
+- [ ] Makefile / PKGBUILD for Linux packaging.

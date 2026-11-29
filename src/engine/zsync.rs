@@ -105,7 +105,7 @@ impl ZsyncClient {
     {
         progress_cb(0, 0, "Fetching .zsync control file...");
         let client = reqwest::Client::builder()
-            .user_agent("omarchy-appimage/0.1.0")
+            .user_agent("appimgr/0.1.0")
             .build()?;
 
         let zsync_bytes = client.get(zsync_url).send().await?.bytes().await?;

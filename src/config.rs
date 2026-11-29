@@ -19,7 +19,7 @@ impl Default for Settings {
         let config_dir = dirs::config_dir().unwrap_or_else(|| home.join(".config"));
         let data_dir = dirs::data_local_dir().unwrap_or_else(|| home.join(".local/share"));
 
-        let omarchy_appimage_dir = config_dir.join("omarchy").join("appimages");
+        let appimgr_config_dir = config_dir.join("appimgr");
         let applications_dir = home.join("Applications");
         let desktop_dir = data_dir.join("applications");
         let icons_dir = data_dir.join("icons").join("hicolor");
@@ -27,7 +27,7 @@ impl Default for Settings {
 
         Self {
             applications_dir,
-            registry_path: omarchy_appimage_dir.join("registry.json"),
+            registry_path: appimgr_config_dir.join("registry.json"),
             desktop_dir,
             icons_dir,
             bin_dir,
@@ -44,8 +44,35 @@ pub struct AppPaths {
 impl AppPaths {
     pub fn new() -> Result<Self> {
         let settings = Settings::default();
+        Self::migrate_legacy_registry(&settings)?;
         Self::ensure_dirs(&settings)?;
         Ok(Self { settings })
+    }
+
+    fn migrate_legacy_registry(settings: &Settings) -> Result<()> {
+        if settings.registry_path.exists() {
+            return Ok(());
+        }
+
+        let Some(config_dir) = dirs::config_dir() else {
+            return Ok(());
+        };
+        let legacy_path = config_dir
+            .join("omarchy")
+            .join("appimages")
+            .join("registry.json");
+        if !legacy_path.exists() {
+            return Ok(());
+        }
+
+        let parent = settings
+            .registry_path
+            .parent()
+            .expect("registry path has a parent");
+        std::fs::create_dir_all(parent)?;
+        std::fs::copy(&legacy_path, &settings.registry_path)
+            .with_context(|| format!("Failed to migrate legacy registry from {:?}", legacy_path))?;
+        Ok(())
     }
 
     pub fn ensure_dirs(settings: &Settings) -> Result<()> {

@@ -4,10 +4,10 @@
 
 ```bash
 # Launch interactive TUI
-omarchy-appimage
+appimgr
 
 # Headless installation
-omarchy-appimage install ~/Downloads/Obsidian.AppImage [OPTIONS]
+appimgr install ~/Downloads/Obsidian.AppImage [OPTIONS]
   --name "Obsidian"
   --github-repo "obsidianmd/obsidian-releases"
   --exec-args "--ozone-platform-hint=auto"
@@ -15,26 +15,26 @@ omarchy-appimage install ~/Downloads/Obsidian.AppImage [OPTIONS]
   --silent
 
 # Check & update
-omarchy-appimage update [SLUG]        # Update single app
-omarchy-appimage update --all         # Update all apps
-omarchy-appimage check                # Check for updates without downloading
+appimgr update [SLUG]                 # Update single app
+appimgr update --all                  # Update all apps
+appimgr check                         # Check for updates without downloading
 
 # List & info
-omarchy-appimage list                 # Human-readable table
-omarchy-appimage list --json          # Machine-readable JSON output
-omarchy-appimage info <SLUG>          # Detailed metadata and update source
-omarchy-appimage inspect <FILE>       # Inspect an AppImage without installing (ELF, .upd_info, desktop)
+appimgr list                          # Human-readable table
+appimgr list --json                   # Machine-readable JSON output
+appimgr info <SLUG>                   # Detailed metadata and update source
+appimgr inspect <FILE>                # Inspect an AppImage without installing (ELF, .upd_info, desktop)
 
 # Removal & Maintenance
-omarchy-appimage remove <SLUG>        # Clean uninstallation
-omarchy-appimage rollback <SLUG>      # Switch to .bak version
+appimgr remove <SLUG>                 # Clean uninstallation
+appimgr rollback <SLUG>               # Switch to .bak version
 ```
 
 ---
 
-## 2. JSON IPC Schema (for Omarchy Shell / Scripts)
+## 2. JSON IPC Schema (for scripts)
 
-### `omarchy-appimage list --json` Output:
+### `appimgr list --json` Output:
 ```json
 [
   {

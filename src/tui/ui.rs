@@ -113,7 +113,7 @@ fn draw_header(f: &mut Frame, area: Rect, state: &AppState) {
     let t = &state.theme;
     let title_spans = vec![
         Span::styled(
-            " Omarchy AppImage Manager ",
+            " appimgr — AppImage Manager ",
             Style::default().fg(t.accent).add_modifier(Modifier::BOLD),
         ),
         Span::styled("v0.1.0", Style::default().fg(t.muted)),

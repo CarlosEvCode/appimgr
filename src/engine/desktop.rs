@@ -74,12 +74,12 @@ Type=Application
 Name={name}
 Exec={exec} %U
 Icon={icon}
-Comment={name} (managed by omarchy-appimage)
+Comment={name} (managed by appimgr)
 Categories={categories}
 Terminal=false
 StartupNotify=true
 StartupWMClass={slug}
-X-Omarchy-Managed=true
+X-Appimgr-Managed=true
 "#,
             name = Self::desktop_value(&entry.name),
             exec = Self::desktop_value(&exec_field),
