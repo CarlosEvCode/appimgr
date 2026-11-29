@@ -27,6 +27,15 @@ pub fn normalize_args(mut args: Vec<OsString>) -> Vec<OsString> {
             args[1] = OsString::from("uninstall");
             return args;
         }
+        Some("--update") => {
+            args[1] = OsString::from("update");
+            return args;
+        }
+        Some("--update-all") => {
+            args[1] = OsString::from("update");
+            args.insert(2, OsString::from("--all"));
+            return args;
+        }
         _ => {}
     }
 
@@ -82,8 +91,8 @@ pub struct InstallArgs {
     #[arg(long)]
     pub name: Option<String>,
 
-    /// Custom slug override
-    #[arg(long)]
+    /// Custom compact application ID override
+    #[arg(long, visible_alias = "id")]
     pub slug: Option<String>,
 
     /// GitHub repository (owner/repo) for fallback updates
@@ -105,8 +114,8 @@ pub struct InstallArgs {
 
 #[derive(Debug, Args)]
 pub struct UpdateArgs {
-    /// Specific application slug to update (or all if omitted and --all is passed)
-    pub slug: Option<String>,
+    /// Specific application ID to update (or all if omitted and --all is passed)
+    pub id: Option<String>,
 
     /// Update all installed applications
     #[arg(long)]
@@ -115,8 +124,8 @@ pub struct UpdateArgs {
 
 #[derive(Debug, Args)]
 pub struct CheckArgs {
-    /// Specific application slug to check (or all if omitted)
-    pub slug: Option<String>,
+    /// Specific application ID to check (or all if omitted)
+    pub id: Option<String>,
 
     /// Output results in machine-readable JSON format
     #[arg(long)]
@@ -139,8 +148,8 @@ pub struct ScanArgs {
 
 #[derive(Debug, Args)]
 pub struct InfoArgs {
-    /// Application slug
-    pub slug: String,
+    /// Application ID
+    pub id: String,
 
     /// Output results in machine-readable JSON format
     #[arg(long)]
@@ -159,20 +168,20 @@ pub struct InspectArgs {
 
 #[derive(Debug, Args)]
 pub struct RemoveArgs {
-    /// Application slug to remove
-    pub slug: String,
+    /// Application ID to remove
+    pub id: String,
 }
 
 #[derive(Debug, Args)]
 pub struct RollbackArgs {
-    /// Application slug to rollback
-    pub slug: String,
+    /// Application ID to rollback
+    pub id: String,
 }
 
 #[derive(Debug, Args)]
 pub struct RepairArgs {
-    /// Application slug
-    pub slug: String,
+    /// Application ID
+    pub id: String,
 }
 
 #[derive(Debug, Args)]
@@ -226,5 +235,20 @@ mod tests {
         ]);
         assert_eq!(uninstall[1], "uninstall");
         assert_eq!(uninstall[2], "--purge");
+
+        let update = normalize_args(vec![
+            OsString::from("appimgr"),
+            OsString::from("--update"),
+            OsString::from("ctr-t"),
+        ]);
+        assert_eq!(update[1], "update");
+        assert_eq!(update[2], "ctr-t");
+
+        let update_all = normalize_args(vec![
+            OsString::from("appimgr"),
+            OsString::from("--update-all"),
+        ]);
+        assert_eq!(update_all[1], "update");
+        assert_eq!(update_all[2], "--all");
     }
 }

@@ -27,6 +27,7 @@ impl RegistryStorage {
         for app in &mut registry.apps {
             app.version = crate::engine::updater::UpdateEngine::normalize_version(&app.version);
         }
+        registry.ensure_ids();
 
         Ok(registry)
     }

@@ -5,7 +5,7 @@ use crate::engine::inspector::AppImageInspector;
 use crate::engine::registry::RegistryStorage;
 use crate::engine::updater::UpdateEngine;
 use crate::engine::wrapper::WrapperGenerator;
-use crate::models::{AppEntry, AppImageMetadata, UpdateSource};
+use crate::models::{AppEntry, AppImageMetadata, UpdateSource, compact_identifier};
 use anyhow::{Context, Result, anyhow};
 use chrono::Utc;
 use std::fs;
@@ -124,7 +124,9 @@ impl Installer {
         let extracted = AppImageExtractor::extract_metadata(source_appimage)?;
 
         let name = options.custom_name.unwrap_or(extracted.name);
-        let slug = options.custom_slug.unwrap_or_else(|| Self::slugify(&name));
+        let slug = options
+            .custom_slug
+            .unwrap_or_else(|| compact_identifier(&name));
         Self::validate_slug(&slug)?;
 
         // Determine update source
@@ -267,6 +269,7 @@ impl Installer {
             .unwrap_or(0);
 
         let entry = AppEntry {
+            id: slug.clone(),
             slug: slug.clone(),
             name,
             version: version.clone(),

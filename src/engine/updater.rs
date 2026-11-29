@@ -885,6 +885,7 @@ mod tests {
     async fn test_duckstation_check() {
         // 1. Test Rolling Release Channel (gets latest continuous build with date)
         let mut entry = AppEntry {
+            id: "duckstation".to_string(),
             slug: "duckstation".to_string(),
             name: "DuckStation".to_string(),
             version: "0.1-11752".to_string(),
@@ -932,6 +933,7 @@ mod tests {
 
         // 3. Test PCSX2 with PreRelease channel
         let pcsx2_entry = AppEntry {
+            id: "pcsx2".to_string(),
             slug: "pcsx2".to_string(),
             name: "PCSX2".to_string(),
             version: "2.0.0".to_string(),
@@ -963,6 +965,7 @@ mod tests {
 
         // 4. Test Custom Forge (Gitea/Forgejo: git.eden-emu.dev)
         let eden_entry = AppEntry {
+            id: "eden".to_string(),
             slug: "eden".to_string(),
             name: "Eden".to_string(),
             version: "0.1.0".to_string(),
@@ -997,6 +1000,7 @@ mod tests {
 
         // 5. Test Direct Zsync (e.g. Eden direct zsync from stable.eden-emu.dev)
         let eden_zsync_entry = AppEntry {
+            id: "eden".to_string(),
             slug: "eden".to_string(),
             name: "Eden".to_string(),
             version: "0.2.0".to_string(),

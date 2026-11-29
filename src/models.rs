@@ -1,6 +1,42 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::path::PathBuf;
+
+/// Create a compact, terminal-friendly identifier from an application name.
+/// Examples: "Crash Team Racing: Turbocharged" -> "ctr-t", "Visual Studio Code" -> "vsc".
+pub fn compact_identifier(name: &str) -> String {
+    let words: Vec<String> = name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(|word| word.to_ascii_lowercase())
+        .collect();
+
+    match words.len() {
+        0 => "app".to_string(),
+        1 => words[0].clone(),
+        2 => format!(
+            "{}-{}",
+            words[0].chars().take(3).collect::<String>(),
+            words[1].chars().next().unwrap()
+        ),
+        3 => words
+            .iter()
+            .map(|word| word.chars().next().unwrap())
+            .collect(),
+        _ => format!(
+            "{}-{}",
+            words[..3]
+                .iter()
+                .map(|word| word.chars().next().unwrap())
+                .collect::<String>(),
+            words[3..]
+                .iter()
+                .map(|word| word.chars().next().unwrap())
+                .collect::<String>()
+        ),
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum AppImageType {
@@ -95,6 +131,8 @@ pub struct AppImageMetadata {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppEntry {
+    #[serde(default)]
+    pub id: String,
     pub slug: String,
     pub name: String,
     pub version: String,
@@ -122,6 +160,30 @@ pub struct Registry {
 }
 
 impl Registry {
+    pub fn ensure_ids(&mut self) {
+        let mut used = HashSet::new();
+        for app in &mut self.apps {
+            let base = if app.id.is_empty() {
+                compact_identifier(&app.name)
+            } else {
+                app.id.clone()
+            };
+            let mut candidate = base.clone();
+            let mut suffix = 2;
+            while !used.insert(candidate.clone()) {
+                candidate = format!("{}-{}", base, suffix);
+                suffix += 1;
+            }
+            app.id = candidate;
+        }
+    }
+
+    pub fn find_by_identifier(&self, identifier: &str) -> Option<&AppEntry> {
+        self.apps
+            .iter()
+            .find(|app| app.id == identifier || app.slug == identifier)
+    }
+
     pub fn find_by_slug(&self, slug: &str) -> Option<&AppEntry> {
         self.apps.iter().find(|a| a.slug == slug)
     }
@@ -146,5 +208,21 @@ impl Registry {
         }
         self.apps
             .sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        self.ensure_ids();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compact_identifier;
+
+    #[test]
+    fn makes_compact_identifiers() {
+        assert_eq!(
+            compact_identifier("Crash Team Racing: Turbocharged"),
+            "ctr-t"
+        );
+        assert_eq!(compact_identifier("Visual Studio Code"), "vsc");
+        assert_eq!(compact_identifier("Obsidian"), "obsidian");
     }
 }

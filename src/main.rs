@@ -13,6 +13,55 @@ use engine::registry::RegistryStorage;
 use engine::updater::UpdateEngine;
 use std::process;
 
+fn cell(value: &str, width: usize) -> String {
+    let mut chars = value.chars();
+    let shortened: String = if value.chars().count() > width {
+        let mut prefix: String = chars.by_ref().take(width.saturating_sub(3)).collect();
+        prefix.push_str("...");
+        prefix
+    } else {
+        value.to_string()
+    };
+    format!("{:<width$}", shortened, width = width)
+}
+
+fn print_app_table(registry: &crate::models::Registry) {
+    const ID_WIDTH: usize = 12;
+    const NAME_WIDTH: usize = 28;
+    const VERSION_WIDTH: usize = 12;
+    const STATUS_WIDTH: usize = 13;
+
+    println!("┌──────────────┬──────────────────────────────┬──────────────┬───────────────┐");
+    println!(
+        "│ {} │ {} │ {} │ {} │",
+        cell("ID", ID_WIDTH),
+        cell("NAME", NAME_WIDTH),
+        cell("VERSION", VERSION_WIDTH),
+        cell("STATUS", STATUS_WIDTH)
+    );
+    println!("├──────────────┼──────────────────────────────┼──────────────┼───────────────┤");
+    for app in &registry.apps {
+        let version = if app.version.is_empty() {
+            "—"
+        } else {
+            &app.version
+        };
+        let status = if app.update_available {
+            "Update available"
+        } else {
+            "Up to date"
+        };
+        println!(
+            "│ {} │ {} │ {} │ {} │",
+            cell(&app.id, ID_WIDTH),
+            cell(&app.name, NAME_WIDTH),
+            cell(version, VERSION_WIDTH),
+            cell(status, STATUS_WIDTH)
+        );
+    }
+    println!("└──────────────┴──────────────────────────────┴──────────────┴───────────────┘");
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse_from(cli::normalize_args(std::env::args_os().collect()));
@@ -66,22 +115,7 @@ async fn main() -> Result<()> {
             } else if registry.apps.is_empty() {
                 println!("No AppImages currently managed by appimgr.");
             } else {
-                println!(
-                    "{:<20} {:<12} {:<15} {:<10}",
-                    "NAME", "VERSION", "STATUS", "SLUG"
-                );
-                println!("{:-<65}", "");
-                for app in &registry.apps {
-                    let status = if app.update_available {
-                        "Update avail"
-                    } else {
-                        "Up to date"
-                    };
-                    println!(
-                        "{:<20} {:<12} {:<15} {:<10}",
-                        app.name, app.version, status, app.slug
-                    );
-                }
+                print_app_table(&registry);
             }
         }
         Some(Commands::Scan(args)) => {
@@ -109,14 +143,14 @@ async fn main() -> Result<()> {
         Some(Commands::Info(args)) => {
             let registry = RegistryStorage::load(&paths.settings.registry_path)?;
             let app = registry
-                .find_by_slug(&args.slug)
-                .ok_or_else(|| anyhow!("AppImage '{}' not found in registry", args.slug))?;
+                .find_by_identifier(&args.id)
+                .ok_or_else(|| anyhow!("AppImage '{}' not found in registry", args.id))?;
 
             if args.json {
                 println!("{}", serde_json::to_string_pretty(app)?);
             } else {
                 println!("AppImage Details: {}", app.name);
-                println!("  Slug:           {}", app.slug);
+                println!("  ID:             {}", app.id);
                 println!("  Version:        {}", app.version);
                 println!("  AppImage Path:  {:?}", app.appimage_path);
                 println!("  Launcher:       {:?}", app.wrapper_path);
@@ -147,11 +181,11 @@ async fn main() -> Result<()> {
             let mut registry = RegistryStorage::load(&paths.settings.registry_path)?;
             let mut results = Vec::new();
 
-            let apps_to_check: Vec<usize> = if let Some(ref slug) = args.slug {
+            let apps_to_check: Vec<usize> = if let Some(ref id) = args.id {
                 registry
                     .apps
                     .iter()
-                    .position(|a| &a.slug == slug)
+                    .position(|a| &a.id == id || &a.slug == id)
                     .into_iter()
                     .collect()
             } else {
@@ -193,12 +227,18 @@ async fn main() -> Result<()> {
         Some(Commands::Update(args)) => {
             let mut registry = RegistryStorage::load(&paths.settings.registry_path)?;
 
-            let slugs: Vec<String> = if let Some(slug) = args.slug {
-                vec![slug]
+            let slugs: Vec<String> = if let Some(identifier) = args.id {
+                match registry.find_by_identifier(&identifier) {
+                    Some(app) => vec![app.slug.clone()],
+                    None => {
+                        eprintln!("AppImage ID '{}' not found in registry", identifier);
+                        process::exit(1);
+                    }
+                }
             } else if args.all {
                 registry.apps.iter().map(|a| a.slug.clone()).collect()
             } else {
-                eprintln!("Please specify an application slug or --all to update everything.");
+                eprintln!("Please specify an application ID or --all to update everything.");
                 process::exit(1);
             };
 
@@ -254,39 +294,60 @@ async fn main() -> Result<()> {
 
             RegistryStorage::save(&paths.settings.registry_path, &registry)?;
         }
-        Some(Commands::Remove(args)) => match Installer::uninstall(&args.slug, &paths) {
-            Ok(entry) => {
-                println!("✔ Successfully uninstalled and removed '{}'", entry.name);
-            }
-            Err(e) => {
-                eprintln!("❌ Uninstallation failed: {}", e);
-                process::exit(1);
-            }
-        },
-        Some(Commands::Rollback(args)) => match Installer::rollback(&args.slug, &paths) {
-            Ok(entry) => {
-                println!(
-                    "✔ Successfully rolled back '{}' to v{}",
-                    entry.name, entry.version
-                );
-            }
-            Err(e) => {
-                eprintln!("❌ Rollback failed: {}", e);
-                process::exit(1);
-            }
-        },
-        Some(Commands::Repair(args)) => match Installer::repair(&args.slug, &paths) {
-            Ok(entry) => {
-                println!("✔ Repaired integration for '{}'", entry.name);
-                if let Some(icon) = entry.icon_path {
-                    println!("  Icon: {:?}", icon);
+        Some(Commands::Remove(args)) => {
+            let registry = RegistryStorage::load(&paths.settings.registry_path)?;
+            let slug = registry
+                .find_by_identifier(&args.id)
+                .map(|app| app.slug.clone())
+                .ok_or_else(|| anyhow!("AppImage '{}' not found in registry", args.id))?;
+            match Installer::uninstall(&slug, &paths) {
+                Ok(entry) => {
+                    println!("✔ Successfully uninstalled and removed '{}'", entry.name);
+                }
+                Err(e) => {
+                    eprintln!("❌ Uninstallation failed: {}", e);
+                    process::exit(1);
                 }
             }
-            Err(e) => {
-                eprintln!("❌ Repair failed: {}", e);
-                process::exit(1);
+        }
+        Some(Commands::Rollback(args)) => {
+            let registry = RegistryStorage::load(&paths.settings.registry_path)?;
+            let slug = registry
+                .find_by_identifier(&args.id)
+                .map(|app| app.slug.clone())
+                .ok_or_else(|| anyhow!("AppImage '{}' not found in registry", args.id))?;
+            match Installer::rollback(&slug, &paths) {
+                Ok(entry) => {
+                    println!(
+                        "✔ Successfully rolled back '{}' to v{}",
+                        entry.name, entry.version
+                    );
+                }
+                Err(e) => {
+                    eprintln!("❌ Rollback failed: {}", e);
+                    process::exit(1);
+                }
             }
-        },
+        }
+        Some(Commands::Repair(args)) => {
+            let registry = RegistryStorage::load(&paths.settings.registry_path)?;
+            let slug = registry
+                .find_by_identifier(&args.id)
+                .map(|app| app.slug.clone())
+                .ok_or_else(|| anyhow!("AppImage '{}' not found in registry", args.id))?;
+            match Installer::repair(&slug, &paths) {
+                Ok(entry) => {
+                    println!("✔ Repaired integration for '{}'", entry.name);
+                    if let Some(icon) = entry.icon_path {
+                        println!("  Icon: {:?}", icon);
+                    }
+                }
+                Err(e) => {
+                    eprintln!("❌ Repair failed: {}", e);
+                    process::exit(1);
+                }
+            }
+        }
         Some(Commands::Uninstall(args)) => {
             if args.purge && !args.yes {
                 return Err(anyhow!(

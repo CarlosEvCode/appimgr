@@ -20,6 +20,8 @@ appimgr ./App.AppImage             # atajo: equivale a `install`
 appimgr repair <slug>              # reconstruye icono y metadatos de una app ya instalada
 appimgr list
 appimgr --list                    # atajo para listar rápidamente
+appimgr --update <id>             # actualiza una app por su ID
+appimgr --update-all              # actualiza todas las apps disponibles
 appimgr check
 appimgr update --all
 ```
@@ -27,6 +29,10 @@ appimgr update --all
 Cada aplicación se guarda en `~/Applications/<slug>/`, se expone mediante un
 wrapper en `~/.local/bin/` y recibe una entrada en el menú de escritorio. La
 actualización conserva una copia `.bak` para `appimgr rollback <slug>`.
+
+El listado muestra un ID compacto: por ejemplo, `Crash Team Racing:
+Turbocharged` usa `ctr-t`. Los comandos `info`, `update`, `remove`, `rollback`
+y `repair` aceptan ese ID; los slugs antiguos siguen funcionando por compatibilidad.
 
 Los datos se guardan en `~/.config/appimgr/registry.json`. Al ejecutarse por
 primera vez, appimgr migra automáticamente el registro de versiones anteriores.
