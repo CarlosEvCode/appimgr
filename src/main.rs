@@ -15,7 +15,7 @@ use std::process;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(cli::normalize_args(std::env::args_os().collect()));
     let paths = AppPaths::new()?;
 
     match cli.command {

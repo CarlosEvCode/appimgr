@@ -16,6 +16,7 @@ make release install
 appimgr                           # abre la interfaz TUI
 appimgr scan                      # encuentra AppImages sin gestionar
 appimgr install ~/Downloads/App.AppImage
+appimgr ./App.AppImage             # atajo: equivale a `install`
 appimgr list
 appimgr check
 appimgr update --all

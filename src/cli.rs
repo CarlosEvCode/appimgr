@@ -1,4 +1,5 @@
 use clap::{Args, Parser, Subcommand};
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
@@ -8,6 +9,21 @@ use std::path::PathBuf;
 pub struct Cli {
     #[command(subcommand)]
     pub command: Option<Commands>,
+}
+
+/// Treat `appimgr ./Something.AppImage` as an alias for
+/// `appimgr install ./Something.AppImage`. Only existing regular files are
+/// rewritten, keeping subcommand names unambiguous.
+pub fn normalize_args(mut args: Vec<OsString>) -> Vec<OsString> {
+    let Some(first_arg) = args.get(1) else {
+        return args;
+    };
+
+    let path = PathBuf::from(first_arg);
+    if !first_arg.to_string_lossy().starts_with('-') && path.is_file() {
+        args.insert(1, OsString::from("install"));
+    }
+    args
 }
 
 #[derive(Debug, Subcommand)]
@@ -148,4 +164,32 @@ pub struct UninstallArgs {
     /// Confirm the destructive --purge operation
     #[arg(long, requires = "purge")]
     pub yes: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cli, Commands, normalize_args};
+    use clap::Parser;
+    use std::ffi::OsString;
+
+    #[test]
+    fn existing_file_becomes_install_command() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let args = normalize_args(vec![
+            OsString::from("appimgr"),
+            file.path().as_os_str().to_os_string(),
+            OsString::from("--silent"),
+        ]);
+        assert_eq!(args[1], "install");
+        assert_eq!(args[2], file.path().as_os_str());
+
+        let parsed = Cli::try_parse_from(args).unwrap();
+        assert!(matches!(parsed.command, Some(Commands::Install(_))));
+    }
+
+    #[test]
+    fn known_command_is_left_unchanged() {
+        let args = normalize_args(vec![OsString::from("appimgr"), OsString::from("list")]);
+        assert_eq!(args[1], "list");
+    }
 }
