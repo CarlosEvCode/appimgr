@@ -11,13 +11,24 @@ pub struct Cli {
     pub command: Option<Commands>,
 }
 
-/// Treat `appimgr ./Something.AppImage` as an alias for
-/// `appimgr install ./Something.AppImage`. Only existing regular files are
-/// rewritten, keeping subcommand names unambiguous.
+/// Keep common one-argument workflows concise while delegating to the normal
+/// subcommands, so every route has identical behavior.
 pub fn normalize_args(mut args: Vec<OsString>) -> Vec<OsString> {
     let Some(first_arg) = args.get(1) else {
         return args;
     };
+
+    match first_arg.to_str() {
+        Some("--list") => {
+            args[1] = OsString::from("list");
+            return args;
+        }
+        Some("--uninstall") => {
+            args[1] = OsString::from("uninstall");
+            return args;
+        }
+        _ => {}
+    }
 
     let path = PathBuf::from(first_arg);
     if !first_arg.to_string_lossy().starts_with('-') && path.is_file() {
@@ -200,5 +211,20 @@ mod tests {
     fn known_command_is_left_unchanged() {
         let args = normalize_args(vec![OsString::from("appimgr"), OsString::from("list")]);
         assert_eq!(args[1], "list");
+    }
+
+    #[test]
+    fn quick_flags_become_subcommands() {
+        let list = normalize_args(vec![OsString::from("appimgr"), OsString::from("--list")]);
+        assert_eq!(list[1], "list");
+
+        let uninstall = normalize_args(vec![
+            OsString::from("appimgr"),
+            OsString::from("--uninstall"),
+            OsString::from("--purge"),
+            OsString::from("--yes"),
+        ]);
+        assert_eq!(uninstall[1], "uninstall");
+        assert_eq!(uninstall[2], "--purge");
     }
 }

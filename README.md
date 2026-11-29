@@ -19,6 +19,7 @@ appimgr install ~/Downloads/App.AppImage
 appimgr ./App.AppImage             # atajo: equivale a `install`
 appimgr repair <slug>              # reconstruye icono y metadatos de una app ya instalada
 appimgr list
+appimgr --list                    # atajo para listar rápidamente
 appimgr check
 appimgr update --all
 ```
@@ -37,6 +38,7 @@ make install                     # instala ~/.local/bin/appimgr
 make uninstall                   # elimina solo el ejecutable
 appimgr uninstall                # igual: conserva tus AppImages
 appimgr uninstall --purge --yes  # elimina ejecutable, datos y AppImages gestionados
+appimgr --uninstall --purge --yes # atajo para la desinstalación completa
 ```
 
 `cargo` debe estar en el `PATH` para usar el Makefile. En una instalación Rust
