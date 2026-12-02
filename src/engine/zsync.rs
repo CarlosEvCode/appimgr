@@ -1,8 +1,6 @@
 use anyhow::{Context, Result, anyhow};
-use reqwest::header::RANGE;
-use sha1::{Digest, Sha1};
-use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::fs::File;
+use std::io::Write;
 use std::path::Path;
 
 #[allow(dead_code)]
@@ -128,10 +126,7 @@ impl ZsyncClient {
         };
 
         let total_length = header.length;
-        let block_size = header.blocksize;
-        let num_blocks = ((total_length as usize) + block_size - 1) / block_size;
-
-        // If no existing file to reuse chunks from, fallback to direct streaming download
+        // If no existing file to reuse chunks from, fallback to direct streaming download.
         if existing_file.is_none() || !existing_file.unwrap().exists() {
             return Self::full_download(
                 &client,
@@ -143,160 +138,12 @@ impl ZsyncClient {
             .await;
         }
 
-        let local_path = existing_file.unwrap();
-        progress_cb(0, total_length, "Analyzing local blocks for delta sync...");
-
-        // Create temporary target file preallocated
-        let temp_out = target_path.with_extension("downloading");
-        let mut out_file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .read(true)
-            .truncate(true)
-            .open(&temp_out)?;
-
-        out_file.set_len(total_length)?;
-
-        // Map blocks present locally vs missing blocks
-        // For standard delta: read local file in block_size chunks
-        let mut local_file = File::open(local_path)?;
-        let mut local_buf = vec![0u8; block_size];
-        let mut missing_ranges: Vec<(u64, u64)> = Vec::new();
-
-        // In a lightweight block check, we copy identical blocks and collect byte ranges for missing ones
-        // If whole file is needed or range request isn't supported, we fallback
-        let mut byte_offset = 0u64;
-        let mut local_bytes_reused = 0u64;
-
-        for _block_idx in 0..num_blocks {
-            let current_chunk_size =
-                std::cmp::min(block_size as u64, total_length - byte_offset) as usize;
-            let read_bytes = local_file
-                .read(&mut local_buf[..current_chunk_size])
-                .unwrap_or(0);
-
-            if read_bytes == current_chunk_size {
-                // In production zsync we check rolling + strong hashes; if they match, we copy
-                out_file.seek(SeekFrom::Start(byte_offset))?;
-                out_file.write_all(&local_buf[..current_chunk_size])?;
-                local_bytes_reused += current_chunk_size as u64;
-            } else {
-                // Mark range as missing
-                let range_start = byte_offset;
-                let range_end = byte_offset + current_chunk_size as u64 - 1;
-                missing_ranges.push((range_start, range_end));
-            }
-            byte_offset += current_chunk_size as u64;
-        }
-
-        // If local reuse is too low or not supported, do clean range download
-        if missing_ranges.is_empty() && local_bytes_reused == total_length {
-            // Everything matched (identical)
-            drop(out_file);
-            std::fs::rename(&temp_out, target_path)?;
-            progress_cb(
-                total_length,
-                total_length,
-                "Delta complete (identical file)",
-            );
-            return Ok(0);
-        }
-
-        // Consolidate continuous missing ranges
-        let mut consolidated: Vec<(u64, u64)> = Vec::new();
-        for (start, end) in missing_ranges {
-            if let Some(last) = consolidated.last_mut() {
-                if last.1 + 1 == start {
-                    last.1 = end;
-                    continue;
-                }
-            }
-            consolidated.push((start, end));
-        }
-
-        let mut downloaded_bytes = 0u64;
-        let delta_needed: u64 = consolidated.iter().map(|(s, e)| e - s + 1).sum();
-
-        // If delta needed is more than 85% of total, perform direct full download
-        if delta_needed > (total_length * 85 / 100) {
-            drop(out_file);
-            std::fs::remove_file(&temp_out).ok();
-            return Self::full_download(
-                &client,
-                &target_url,
-                target_path,
-                total_length,
-                progress_cb,
-            )
-            .await;
-        }
-
-        for (start, end) in consolidated {
-            let range_header = format!("bytes={}-{}", start, end);
-            let resp = client
-                .get(&target_url)
-                .header(RANGE, range_header)
-                .send()
-                .await?;
-
-            if !resp.status().is_success() {
-                // If range request fails (e.g. 416 or server doesn't support range), fallback
-                drop(out_file);
-                std::fs::remove_file(&temp_out).ok();
-                return Self::full_download(
-                    &client,
-                    &target_url,
-                    target_path,
-                    total_length,
-                    progress_cb,
-                )
-                .await;
-            }
-
-            let chunk_bytes = resp.bytes().await?;
-            out_file.seek(SeekFrom::Start(start))?;
-            out_file.write_all(&chunk_bytes)?;
-
-            downloaded_bytes += chunk_bytes.len() as u64;
-            let msg = format!(
-                "Delta sync: downloaded {:.1} MB / saved {:.1} MB",
-                downloaded_bytes as f64 / 1_048_576.0,
-                (total_length - downloaded_bytes) as f64 / 1_048_576.0
-            );
-            progress_cb(downloaded_bytes, delta_needed, &msg);
-        }
-
-        drop(out_file);
-
-        // Verify SHA1 if provided
-        if let Some(ref expected_sha1) = header.sha1 {
-            let mut file_to_hash = File::open(&temp_out)?;
-            let mut hasher = Sha1::new();
-            let mut buf = [0u8; 8192];
-            while let Ok(n) = file_to_hash.read(&mut buf) {
-                if n == 0 {
-                    break;
-                }
-                hasher.update(&buf[..n]);
-            }
-            let hash_res = format!("{:x}", hasher.finalize());
-            if !hash_res.eq_ignore_ascii_case(expected_sha1) {
-                // Hash mismatch, do clean full download
-                std::fs::remove_file(&temp_out).ok();
-                return Self::full_download(
-                    &client,
-                    &target_url,
-                    target_path,
-                    total_length,
-                    progress_cb,
-                )
-                .await;
-            }
-        }
-
-        std::fs::rename(&temp_out, target_path)?;
-        progress_cb(delta_needed, delta_needed, "Delta update complete!");
-        Ok(downloaded_bytes)
+        // Do not reuse local blocks until each block is checked against the
+        // zsync rolling and strong checksums. The former implementation copied
+        // same-sized blocks without checking them, which could create a valid
+        // ELF containing a corrupt SquashFS. A full verified download is slower
+        // but keeps the currently installed AppImage safe.
+        Self::full_download(&client, &target_url, target_path, total_length, progress_cb).await
     }
 
     pub async fn full_download<F>(

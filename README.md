@@ -4,7 +4,7 @@
 
 ## Highlights
 - **Modern TUI**: Rich keyboard navigation and a terminal-friendly adaptive theme.
-- **Delta Updates**: Full support for `.zsync` embedded in AppImage `.upd_info` ELF sections.
+- **Safe zsync Updates**: Reads embedded `.zsync` metadata and validates the downloaded AppImage filesystem before activation.
 - **GitHub Releases Integration**: Automatic version checking and updates directly from GitHub.
 - **Desktop Integration**: Automatic icon extraction, category assignment, and `.desktop` registration.
 - **Launch Presets**: Wayland native flags, Bubblewrap sandboxing, and Chromium isolation tweaks.

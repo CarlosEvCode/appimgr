@@ -807,6 +807,17 @@ impl UpdateEngine {
             ));
         }
 
+        // ELF magic alone is not enough: a partially reconstructed AppImage
+        // still looks like an ELF but can contain an unreadable SquashFS.
+        if let Err(error) =
+            crate::engine::extractor::AppImageExtractor::extract_metadata(&new_appimage_path)
+        {
+            let _ = fs::remove_file(&new_appimage_path);
+            return Err(anyhow!(
+                "Downloaded update has an invalid AppImage filesystem; existing version was kept ({error})"
+            ));
+        }
+
         use std::os::unix::fs::PermissionsExt;
         if let Ok(meta) = fs::metadata(&new_appimage_path) {
             let mut perm = meta.permissions();
