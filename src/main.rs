@@ -398,6 +398,62 @@ async fn main() -> Result<()> {
                 );
             }
         }
+        Some(Commands::SelfUpdate) => {
+            let current_exe = std::env::current_exe()?;
+            let current_version = env!("CARGO_PKG_VERSION");
+            let api_url = "https://api.github.com/repos/CarlosEvCode/appimgr/releases/latest";
+            let client = reqwest::Client::builder()
+                .user_agent(format!("appimgr/{current_version}"))
+                .build()?;
+            let release: serde_json::Value = client
+                .get(api_url)
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await?;
+            let tag = release["tag_name"]
+                .as_str()
+                .ok_or_else(|| anyhow!("GitHub release has no tag_name"))?;
+            let latest = tag.trim_start_matches('v');
+            if semver::Version::parse(latest)? <= semver::Version::parse(current_version)? {
+                println!("appimgr {current_version} is already current (latest: {tag}).");
+            } else {
+                let asset_name = "appimgr-x86_64-unknown-linux-gnu";
+                let asset = release["assets"]
+                    .as_array()
+                    .and_then(|assets| assets.iter().find(|asset| asset["name"] == asset_name))
+                    .ok_or_else(|| anyhow!("Release {tag} has no Linux x86_64 binary"))?;
+                let url = asset["browser_download_url"]
+                    .as_str()
+                    .ok_or_else(|| anyhow!("Release asset has no download URL"))?;
+                let bytes = client
+                    .get(url)
+                    .send()
+                    .await?
+                    .error_for_status()?
+                    .bytes()
+                    .await?;
+                if bytes.len() < 4 || &bytes[..4] != b"\x7fELF" {
+                    return Err(anyhow!(
+                        "Downloaded appimgr binary is not a valid ELF executable"
+                    ));
+                }
+                let parent = current_exe.parent().unwrap_or(std::path::Path::new("."));
+                let mut replacement = tempfile::NamedTempFile::new_in(parent)?;
+                use std::io::Write;
+                replacement.write_all(&bytes)?;
+                replacement.as_file().sync_all()?;
+                use std::os::unix::fs::PermissionsExt;
+                replacement
+                    .as_file()
+                    .set_permissions(std::fs::Permissions::from_mode(0o755))?;
+                replacement
+                    .persist(&current_exe)
+                    .map_err(|error| error.error)?;
+                println!("Updated appimgr {current_version} → {latest}.");
+            }
+        }
     }
 
     Ok(())

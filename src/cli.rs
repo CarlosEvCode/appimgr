@@ -36,6 +36,10 @@ pub fn normalize_args(mut args: Vec<OsString>) -> Vec<OsString> {
             args.insert(2, OsString::from("--all"));
             return args;
         }
+        Some("--self-update") => {
+            args[1] = OsString::from("self-update");
+            return args;
+        }
         _ => {}
     }
 
@@ -80,6 +84,9 @@ pub enum Commands {
 
     /// Remove appimgr itself; --purge also removes every managed AppImage
     Uninstall(UninstallArgs),
+
+    /// Update appimgr itself from the latest GitHub release
+    SelfUpdate,
 }
 
 #[derive(Debug, Args)]

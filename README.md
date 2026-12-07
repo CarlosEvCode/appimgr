@@ -49,3 +49,25 @@ appimgr --uninstall --purge --yes # atajo para la desinstalación completa
 
 `cargo` debe estar en el `PATH` para usar el Makefile. En una instalación Rust
 estándar normalmente basta con abrir una nueva terminal o añadir `~/.cargo/bin`.
+
+### Instalar desde GitHub Releases
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/CarlosEvCode/appimgr/master/install.sh | bash
+```
+
+Para instalar una versión concreta, pasa el tag, por ejemplo `v0.1.0` al
+script. También puedes descargar `install.sh` y ejecutarlo localmente.
+
+### Actualizar appimgr
+
+```bash
+appimgr self-update
+# o
+appimgr --self-update
+```
+
+El comando consulta la última release, descarga el binario para Linux x86_64 y
+lo sustituye de forma atómica. El instalador comparte ese binario y valida
+SHA-256 antes de instalar. Para compilar localmente, `make install` sigue
+disponible. `make dist` prepara el binario, checksum y tarball para publicar.
