@@ -99,12 +99,16 @@ impl UpdateEngine {
             .await
             .context("Could not parse repository releases")?;
         releases.sort_by(|left, right| right.published_at.cmp(&left.published_at));
+        let latest_release_tags = latest_release_tags(&releases, channel, requested_tag);
         let mut catalog = Vec::new();
         for release in releases.into_iter().take(50) {
             if requested_tag.is_some_and(|tag| release.tag_name != tag) {
                 continue;
             }
             if !matches_channel(&release, channel) {
+                continue;
+            }
+            if !latest_release_tags.contains(&release.tag_name) {
                 continue;
             }
             let assets: Vec<&GithubReleaseAsset> = release
@@ -138,7 +142,13 @@ impl UpdateEngine {
             }
         }
         if catalog.is_empty() {
-            anyhow::bail!("No AppImage assets found in the selected releases of {owner}/{repo}");
+            let tags = latest_release_tags.join(", ");
+            if tags.is_empty() {
+                anyhow::bail!("No matching releases found for {owner}/{repo}");
+            }
+            anyhow::bail!(
+                "Latest matching release(s) {tags} of {owner}/{repo} have no AppImage assets compatible with this system"
+            );
         }
         Ok(latest_release_variants(catalog, channel, requested_tag))
     }
@@ -1144,6 +1154,36 @@ fn architecture_compatible(filename: &str) -> bool {
     architecture_info(&filename.to_ascii_lowercase()).1 != Some(false)
 }
 
+fn latest_release_tags(
+    releases: &[GithubRelease],
+    channel: crate::models::ReleaseChannel,
+    requested_tag: Option<&str>,
+) -> Vec<String> {
+    if let Some(tag) = requested_tag {
+        return releases
+            .iter()
+            .find(|release| release.tag_name == tag)
+            .map(|release| vec![release.tag_name.clone()])
+            .unwrap_or_default();
+    }
+
+    let mut selected: Vec<(crate::models::ReleaseChannel, String)> = Vec::new();
+    for release in releases {
+        let release_channel =
+            UpdateEngine::infer_release_channel(&release.tag_name, release.prerelease);
+        if channel != crate::models::ReleaseChannel::Any && release_channel != channel {
+            continue;
+        }
+        if !selected
+            .iter()
+            .any(|(selected_channel, _)| *selected_channel == release_channel)
+        {
+            selected.push((release_channel, release.tag_name.clone()));
+        }
+    }
+    selected.into_iter().map(|(_, tag)| tag).collect()
+}
+
 fn latest_release_variants(
     mut candidates: Vec<RepoAppImage>,
     channel: crate::models::ReleaseChannel,
@@ -1254,6 +1294,45 @@ mod tests {
             Some("v0.8.0"),
         );
         assert_eq!(historical.len(), 1);
+    }
+
+    #[test]
+    fn latest_release_is_selected_before_checking_for_appimage_assets() {
+        let releases = vec![
+            GithubRelease {
+                tag_name: "v0.10.0".into(),
+                name: None,
+                prerelease: false,
+                published_at: Some("2026-12-15".into()),
+                assets: vec![],
+            },
+            GithubRelease {
+                tag_name: "v0.9.0".into(),
+                name: None,
+                prerelease: false,
+                published_at: Some("2026-12-14".into()),
+                assets: vec![GithubReleaseAsset {
+                    name: "rusty-teams-0.9.0-linux-x86_64.AppImage".into(),
+                    browser_download_url: "https://example.test/app.AppImage".into(),
+                    size: 100,
+                }],
+            },
+            GithubRelease {
+                tag_name: "v0.10.0-nightly.20261214".into(),
+                name: None,
+                prerelease: true,
+                published_at: Some("2026-12-14".into()),
+                assets: vec![GithubReleaseAsset {
+                    name: "rusty-teams-nightly-x86_64.AppImage".into(),
+                    browser_download_url: "https://example.test/nightly.AppImage".into(),
+                    size: 100,
+                }],
+            },
+        ];
+        let tags = latest_release_tags(&releases, crate::models::ReleaseChannel::Any, None);
+        assert!(tags.contains(&"v0.10.0".to_string()));
+        assert!(tags.contains(&"v0.10.0-nightly.20261214".to_string()));
+        assert!(!tags.contains(&"v0.9.0".to_string()));
     }
 
     #[test]
