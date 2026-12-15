@@ -37,7 +37,8 @@ el asset. `F2` cambia entre canales stable, prerelease, rolling y todos. Los
 El catálogo muestra solo la release más reciente de cada canal (estable,
 prerelease y rolling/nightly) y conserva todos sus AppImages compatibles con la
 arquitectura del sistema. Si la release más reciente de un canal no incluye un
-AppImage compatible, appimgr no retrocede a una release anterior de ese canal.
+AppImage compatible, appimgr avisa y ofrece la release anterior más reciente que
+sí tenga uno.
 Los assets de otras arquitecturas se filtran; `?`
 indica que el nombre del asset no identifica una arquitectura y por eso se
 mantiene disponible. Usa `--tag` para consultar una release histórica. La TUI

@@ -770,14 +770,20 @@ fn draw_install_modal(
             ),
             chunks[1],
         );
+        let fallback_notice = repo_candidates
+            .iter()
+            .find_map(|candidate| candidate.fallback_notice.as_deref());
         let footer = if repo_loading {
-            "⏳ Querying / downloading repository asset…"
+            "⏳ Querying / downloading repository asset…".to_string()
         } else if let Some(err) = preview_error {
-            err
+            err.to_string()
+        } else if let Some(notice) = fallback_notice {
+            format!("⚠ {notice}  •  [j/k] Select  •  [F2] Channel  •  [Enter] Download")
         } else if repo_candidates.is_empty() {
-            "[Enter] Search latest variants  •  [F2] Channel  •  [Esc] Back"
+            "[Enter] Search latest variants  •  [F2] Channel  •  [Esc] Back".to_string()
         } else {
             "[j/k] Select asset  •  [F2] Channel  •  [Enter] Download & inspect  •  [Esc] Back"
+                .to_string()
         };
         f.render_widget(
             Paragraph::new(footer).alignment(Alignment::Center),

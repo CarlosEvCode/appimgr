@@ -142,6 +142,13 @@ async fn main() -> Result<()> {
             if args.json {
                 println!("{}", serde_json::to_string_pretty(&candidates)?);
             } else {
+                for notice in candidates
+                    .iter()
+                    .filter_map(|item| item.fallback_notice.as_deref())
+                    .collect::<std::collections::BTreeSet<_>>()
+                {
+                    eprintln!("⚠ {notice}");
+                }
                 for (i, item) in candidates.iter().enumerate() {
                     println!(
                         "{:>2}. {} {:<30} {:<18} {:<12} {:>8.1} MiB  {}",

@@ -36,6 +36,8 @@ pub struct RepoAppImage {
     pub download_url: String,
     pub architecture_hint: String,
     pub compatible_architecture: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fallback_notice: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,7 +101,7 @@ impl UpdateEngine {
             .await
             .context("Could not parse repository releases")?;
         releases.sort_by(|left, right| right.published_at.cmp(&left.published_at));
-        let latest_release_tags = latest_release_tags(&releases, channel, requested_tag);
+        let selected_release_tags = selected_release_tags(&releases, channel, requested_tag);
         let mut catalog = Vec::new();
         for release in releases.into_iter().take(50) {
             if requested_tag.is_some_and(|tag| release.tag_name != tag) {
@@ -108,9 +110,12 @@ impl UpdateEngine {
             if !matches_channel(&release, channel) {
                 continue;
             }
-            if !latest_release_tags.contains(&release.tag_name) {
+            let Some((_, fallback_notice)) = selected_release_tags
+                .iter()
+                .find(|(tag, _)| tag == &release.tag_name)
+            else {
                 continue;
-            }
+            };
             let assets: Vec<&GithubReleaseAsset> = release
                 .assets
                 .iter()
@@ -138,11 +143,16 @@ impl UpdateEngine {
                     download_url: asset.browser_download_url.clone(),
                     architecture_hint: architecture_hint.to_string(),
                     compatible_architecture,
+                    fallback_notice: fallback_notice.clone(),
                 });
             }
         }
         if catalog.is_empty() {
-            let tags = latest_release_tags.join(", ");
+            let tags = selected_release_tags
+                .iter()
+                .map(|(tag, _)| tag.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
             if tags.is_empty() {
                 anyhow::bail!("No matching releases found for {owner}/{repo}");
             }
@@ -1154,34 +1164,72 @@ fn architecture_compatible(filename: &str) -> bool {
     architecture_info(&filename.to_ascii_lowercase()).1 != Some(false)
 }
 
-fn latest_release_tags(
+fn selected_release_tags(
     releases: &[GithubRelease],
     channel: crate::models::ReleaseChannel,
     requested_tag: Option<&str>,
-) -> Vec<String> {
+) -> Vec<(String, Option<String>)> {
     if let Some(tag) = requested_tag {
         return releases
             .iter()
             .find(|release| release.tag_name == tag)
-            .map(|release| vec![release.tag_name.clone()])
+            .map(|release| vec![(release.tag_name.clone(), None)])
             .unwrap_or_default();
     }
 
-    let mut selected: Vec<(crate::models::ReleaseChannel, String)> = Vec::new();
-    for release in releases {
+    let mut latest_by_channel: Vec<(crate::models::ReleaseChannel, &GithubRelease)> = Vec::new();
+    for release in releases.iter().take(50) {
         let release_channel =
             UpdateEngine::infer_release_channel(&release.tag_name, release.prerelease);
         if channel != crate::models::ReleaseChannel::Any && release_channel != channel {
             continue;
         }
-        if !selected
+        if !latest_by_channel
             .iter()
             .any(|(selected_channel, _)| *selected_channel == release_channel)
         {
-            selected.push((release_channel, release.tag_name.clone()));
+            latest_by_channel.push((release_channel, release));
         }
     }
-    selected.into_iter().map(|(_, tag)| tag).collect()
+
+    let has_compatible_appimage = |release: &GithubRelease| {
+        release.assets.iter().any(|asset| {
+            asset.name.to_ascii_lowercase().ends_with(".appimage")
+                && architecture_compatible(&asset.name)
+        })
+    };
+    let mut selected = Vec::new();
+    for (release_channel, latest) in latest_by_channel {
+        if has_compatible_appimage(latest) {
+            selected.push((latest.tag_name.clone(), None));
+            continue;
+        }
+
+        let fallback = releases.iter().take(50).find(|release| {
+            UpdateEngine::infer_release_channel(&release.tag_name, release.prerelease)
+                == release_channel
+                && release.tag_name != latest.tag_name
+                && has_compatible_appimage(release)
+        });
+        if let Some(fallback) = fallback {
+            let channel_name = match release_channel {
+                crate::models::ReleaseChannel::Stable => "stable",
+                crate::models::ReleaseChannel::PreRelease => "prerelease",
+                crate::models::ReleaseChannel::Rolling => "rolling/nightly",
+                crate::models::ReleaseChannel::Any => "release",
+            };
+            selected.push((
+                fallback.tag_name.clone(),
+                Some(format!(
+                    "Latest {channel_name} release {} has no compatible AppImage; showing {} instead.",
+                    latest.tag_name, fallback.tag_name
+                )),
+            ));
+        } else {
+            selected.push((latest.tag_name.clone(), None));
+        }
+    }
+    selected
 }
 
 fn latest_release_variants(
@@ -1234,6 +1282,7 @@ mod tests {
             download_url: format!("https://example.test/{name}"),
             architecture_hint: "x86_64".to_string(),
             compatible_architecture: Some(true),
+            fallback_notice: None,
         }
     }
 
@@ -1298,7 +1347,7 @@ mod tests {
 
     #[test]
     fn latest_release_is_selected_before_checking_for_appimage_assets() {
-        let releases = vec![
+        let mut releases = vec![
             GithubRelease {
                 tag_name: "v0.10.0".into(),
                 name: None,
@@ -1329,10 +1378,32 @@ mod tests {
                 }],
             },
         ];
-        let tags = latest_release_tags(&releases, crate::models::ReleaseChannel::Any, None);
-        assert!(tags.contains(&"v0.10.0".to_string()));
-        assert!(tags.contains(&"v0.10.0-nightly.20261214".to_string()));
-        assert!(!tags.contains(&"v0.9.0".to_string()));
+        let selected = selected_release_tags(&releases, crate::models::ReleaseChannel::Any, None);
+        assert!(selected.iter().any(|(tag, notice)| {
+            tag == "v0.9.0"
+                && notice
+                    .as_deref()
+                    .is_some_and(|notice| notice.contains("v0.10.0"))
+        }));
+        assert!(
+            selected
+                .iter()
+                .any(|(tag, _)| tag == "v0.10.0-nightly.20261214")
+        );
+        assert!(!selected.iter().any(|(tag, _)| tag == "v0.10.0"));
+
+        releases[0].assets.push(GithubReleaseAsset {
+            name: "rusty-teams-0.10.0-linux-x86_64.AppImage".into(),
+            browser_download_url: "https://example.test/stable.AppImage".into(),
+            size: 100,
+        });
+        let selected = selected_release_tags(&releases, crate::models::ReleaseChannel::Any, None);
+        assert!(
+            selected
+                .iter()
+                .any(|(tag, notice)| tag == "v0.10.0" && notice.is_none())
+        );
+        assert!(!selected.iter().any(|(tag, _)| tag == "v0.9.0"));
     }
 
     #[test]
