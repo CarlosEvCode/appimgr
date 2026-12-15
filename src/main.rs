@@ -83,6 +83,9 @@ async fn main() -> Result<()> {
                 custom_name: args.name,
                 custom_slug: args.slug,
                 custom_version: None,
+                custom_desktop_file_name: None,
+                custom_startup_wm_class: None,
+                custom_categories: None,
                 github_repo: args.github_repo,
                 exec_args,
                 env_vars: Vec::new(),
@@ -125,7 +128,8 @@ async fn main() -> Result<()> {
                     anyhow!("Invalid repository URL. Use https://host/owner/repo or owner/repo.")
                 })?;
             let mut candidates =
-                UpdateEngine::list_repo_appimages(&args.repository, channel).await?;
+                UpdateEngine::list_repo_appimages(&args.repository, channel, args.tag.as_deref())
+                    .await?;
             if let Some(tag) = &args.tag {
                 candidates.retain(|candidate| &candidate.tag == tag);
             }
@@ -187,20 +191,27 @@ async fn main() -> Result<()> {
                     UpdateEngine::infer_release_channel(&candidate.tag, candidate.prerelease);
                 println!("Downloading {} ({})...", candidate.name, candidate.tag);
                 let file = UpdateEngine::download_repo_appimage(candidate).await?;
+                let metadata = Installer::inspect_only(&file.path)?;
+                let app_name =
+                    UpdateEngine::downloaded_app_name(&repo, &candidate.name, &metadata.name);
+                let app_slug = crate::models::compact_identifier(&app_name);
                 let repo_source = UpdateEngine::format_git_repo(host.as_deref(), &owner, &repo);
                 let options = InstallOptions {
-                    custom_name: None,
-                    custom_slug: None,
+                    custom_name: Some(app_name),
+                    custom_slug: Some(app_slug),
                     custom_version: UpdateEngine::safe_release_version(
                         &candidate.tag,
                         &candidate.name,
                     ),
+                    custom_desktop_file_name: metadata.desktop_file_name,
+                    custom_startup_wm_class: metadata.startup_wm_class,
+                    custom_categories: Some(metadata.categories),
                     github_repo: Some(repo_source),
                     exec_args: Vec::new(),
                     env_vars: Vec::new(),
                     sandboxed: paths.settings.default_sandbox,
                 };
-                let mut entry = Installer::install(file.path(), options, &paths)?;
+                let mut entry = Installer::install(&file.path, options, &paths)?;
                 entry.update_source = UpdateSource::GithubRelease {
                     host: host.clone(),
                     owner: owner.clone(),

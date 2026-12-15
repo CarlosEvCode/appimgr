@@ -120,6 +120,7 @@ pub struct AppImageMetadata {
     pub name: String,
     pub slug: String,
     pub version: Option<String>,
+    pub desktop_file_name: Option<String>,
     pub comment: Option<String>,
     pub categories: Vec<String>,
     pub mime_types: Vec<String>,

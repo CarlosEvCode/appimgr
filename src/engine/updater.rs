@@ -47,12 +47,25 @@ pub struct UpdateCheckResult {
     pub zsync_url: Option<String>,
 }
 
+pub struct DownloadedAppImage {
+    pub path: PathBuf,
+    pub directory: tempfile::TempDir,
+}
+
+impl DownloadedAppImage {
+    pub fn keep(self) -> (PathBuf, PathBuf) {
+        let directory = self.directory.keep();
+        (self.path, directory)
+    }
+}
+
 pub struct UpdateEngine;
 
 impl UpdateEngine {
     pub async fn list_repo_appimages(
         repo_input: &str,
         channel: crate::models::ReleaseChannel,
+        requested_tag: Option<&str>,
     ) -> Result<Vec<RepoAppImage>> {
         let (host, owner, repo) = Self::parse_git_repo(repo_input).ok_or_else(|| {
             anyhow!("Expected a repository URL or owner/repo, got '{repo_input}'")
@@ -81,40 +94,33 @@ impl UpdateEngine {
                 response.status()
             );
         }
-        let releases = response
+        let mut releases = response
             .json::<Vec<GithubRelease>>()
             .await
             .context("Could not parse repository releases")?;
+        releases.sort_by(|left, right| right.published_at.cmp(&left.published_at));
         let mut catalog = Vec::new();
         for release in releases.into_iter().take(50) {
+            if requested_tag.is_some_and(|tag| release.tag_name != tag) {
+                continue;
+            }
             if !matches_channel(&release, channel) {
                 continue;
             }
-            for asset in release
+            let assets: Vec<&GithubReleaseAsset> = release
                 .assets
                 .iter()
-                .filter(|a| a.name.to_ascii_lowercase().ends_with(".appimage"))
-            {
+                .filter(|asset| {
+                    asset.name.to_ascii_lowercase().ends_with(".appimage")
+                        && architecture_compatible(&asset.name)
+                })
+                .collect();
+            if assets.is_empty() {
+                continue;
+            }
+            for asset in assets {
                 let lower = asset.name.to_ascii_lowercase();
-                let architecture_hint = if lower.contains("aarch64") || lower.contains("arm64") {
-                    "aarch64"
-                } else if lower.contains("armv7") {
-                    "armv7"
-                } else if lower.contains("x86_64")
-                    || lower.contains("x86-64")
-                    || lower.contains("amd64")
-                    || lower.contains("x64")
-                {
-                    "x86_64"
-                } else {
-                    "unspecified"
-                };
-                let compatible_architecture = match architecture_hint {
-                    "x86_64" => Some(cfg!(target_arch = "x86_64")),
-                    "aarch64" => Some(cfg!(target_arch = "aarch64")),
-                    "armv7" => Some(cfg!(target_arch = "arm")),
-                    _ => None,
-                };
+                let (architecture_hint, compatible_architecture) = architecture_info(&lower);
                 catalog.push(RepoAppImage {
                     name: asset.name.clone(),
                     tag: release.tag_name.clone(),
@@ -131,20 +137,13 @@ impl UpdateEngine {
                 });
             }
         }
-        catalog.sort_by(|a, b| {
-            b.published_at
-                .cmp(&a.published_at)
-                .then_with(|| a.tag.cmp(&b.tag))
-        });
         if catalog.is_empty() {
             anyhow::bail!("No AppImage assets found in the selected releases of {owner}/{repo}");
         }
-        Ok(catalog)
+        Ok(latest_release_variants(catalog, channel, requested_tag))
     }
 
-    pub async fn download_repo_appimage(
-        candidate: &RepoAppImage,
-    ) -> Result<tempfile::NamedTempFile> {
+    pub async fn download_repo_appimage(candidate: &RepoAppImage) -> Result<DownloadedAppImage> {
         if !candidate.name.to_ascii_lowercase().ends_with(".appimage")
             || candidate.name.contains('/')
             || candidate.name.contains('\\')
@@ -180,10 +179,14 @@ impl UpdateEngine {
         {
             anyhow::bail!("Asset is larger than the 4 GiB safety limit");
         }
-        let mut file = tempfile::Builder::new()
-            .prefix("appimgr-")
-            .suffix(".AppImage")
-            .tempfile()?;
+        let directory = tempfile::Builder::new()
+            .prefix("appimgr-download-")
+            .tempdir()?;
+        let path = directory.path().join(&candidate.name);
+        let mut file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&path)?;
         use std::io::Write;
         let mut response = response;
         let mut downloaded = 0u64;
@@ -199,9 +202,9 @@ impl UpdateEngine {
             file.write_all(&chunk)?;
         }
         use std::os::unix::fs::PermissionsExt;
-        file.as_file()
-            .set_permissions(std::fs::Permissions::from_mode(0o755))?;
-        Ok(file)
+        file.set_permissions(std::fs::Permissions::from_mode(0o755))?;
+        file.sync_all()?;
+        Ok(DownloadedAppImage { path, directory })
     }
 
     pub async fn check_update(entry: &AppEntry) -> Result<UpdateCheckResult> {
@@ -569,6 +572,40 @@ impl UpdateEngine {
                 byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'+' | b'-')
             }))
         .then_some(version)
+    }
+
+    pub fn downloaded_app_name(repo_name: &str, asset_name: &str, inspected_name: &str) -> String {
+        let asset_stem = asset_name
+            .rsplit_once('.')
+            .map(|(stem, _)| stem)
+            .unwrap_or(asset_name);
+        let inspected = inspected_name.trim();
+        if !inspected.is_empty()
+            && !inspected.eq_ignore_ascii_case(asset_stem)
+            && !inspected.to_ascii_lowercase().starts_with("appimgr-")
+        {
+            return inspected.to_string();
+        }
+
+        let words = repo_name
+            .split(|character: char| !character.is_ascii_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .map(|word| {
+                let mut chars = word.chars();
+                chars
+                    .next()
+                    .map(|first| {
+                        first.to_uppercase().collect::<String>()
+                            + &chars.as_str().to_ascii_lowercase()
+                    })
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>();
+        if words.is_empty() {
+            "AppImage".to_string()
+        } else {
+            words.join(" ")
+        }
     }
 
     pub fn infer_release_channel(tag: &str, prerelease: bool) -> crate::models::ReleaseChannel {
@@ -1087,9 +1124,163 @@ fn matches_channel(release: &GithubRelease, channel: crate::models::ReleaseChann
     }
 }
 
+fn architecture_info(filename: &str) -> (&'static str, Option<bool>) {
+    if filename.contains("aarch64") || filename.contains("arm64") {
+        ("aarch64", Some(cfg!(target_arch = "aarch64")))
+    } else if filename.contains("armv7") {
+        ("armv7", Some(cfg!(target_arch = "arm")))
+    } else if filename.contains("x86_64")
+        || filename.contains("x86-64")
+        || filename.contains("amd64")
+        || filename.contains("x64")
+    {
+        ("x86_64", Some(cfg!(target_arch = "x86_64")))
+    } else {
+        ("unspecified", None)
+    }
+}
+
+fn architecture_compatible(filename: &str) -> bool {
+    architecture_info(&filename.to_ascii_lowercase()).1 != Some(false)
+}
+
+fn latest_release_variants(
+    mut candidates: Vec<RepoAppImage>,
+    channel: crate::models::ReleaseChannel,
+    requested_tag: Option<&str>,
+) -> Vec<RepoAppImage> {
+    candidates.sort_by(|left, right| right.published_at.cmp(&left.published_at));
+    if let Some(tag) = requested_tag {
+        return candidates
+            .into_iter()
+            .filter(|candidate| candidate.tag == tag)
+            .collect();
+    }
+
+    let mut selected_releases: Vec<(crate::models::ReleaseChannel, String)> = Vec::new();
+    candidates
+        .into_iter()
+        .filter(|candidate| {
+            let candidate_channel =
+                UpdateEngine::infer_release_channel(&candidate.tag, candidate.prerelease);
+            if channel != crate::models::ReleaseChannel::Any && candidate_channel != channel {
+                return false;
+            }
+            if let Some((_, selected_tag)) = selected_releases
+                .iter()
+                .find(|(selected_channel, _)| *selected_channel == candidate_channel)
+            {
+                selected_tag == &candidate.tag
+            } else {
+                selected_releases.push((candidate_channel, candidate.tag.clone()));
+                true
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn candidate(tag: &str, name: &str, date: &str, prerelease: bool) -> RepoAppImage {
+        RepoAppImage {
+            name: name.to_string(),
+            tag: tag.to_string(),
+            release_name: tag.to_string(),
+            prerelease,
+            published_at: Some(date.to_string()),
+            size: 100,
+            download_url: format!("https://example.test/{name}"),
+            architecture_hint: "x86_64".to_string(),
+            compatible_architecture: Some(true),
+        }
+    }
+
+    #[test]
+    fn catalog_keeps_only_latest_release_per_channel_and_all_its_assets() {
+        let candidates = vec![
+            candidate("v0.8.0", "stable-old.AppImage", "2026-01-01", false),
+            candidate("v0.9.0", "stable-x86_64.AppImage", "2026-02-01", false),
+            candidate(
+                "v0.9.0",
+                "stable-portable-x86_64.AppImage",
+                "2026-02-01",
+                false,
+            ),
+            candidate("v0.9.0-rc1", "preview.AppImage", "2026-02-02", false),
+            candidate(
+                "v0.9.0-nightly.2",
+                "nightly-x86_64.AppImage",
+                "2026-02-04",
+                true,
+            ),
+            candidate(
+                "v0.9.0-nightly.2",
+                "nightly-portable-x86_64.AppImage",
+                "2026-02-04",
+                true,
+            ),
+            candidate(
+                "v0.9.0-nightly.1",
+                "nightly-old.AppImage",
+                "2026-02-03",
+                true,
+            ),
+        ];
+
+        let latest =
+            latest_release_variants(candidates.clone(), crate::models::ReleaseChannel::Any, None);
+        assert_eq!(latest.len(), 5);
+        assert!(!latest.iter().any(|item| item.tag == "v0.8.0"));
+        assert!(!latest.iter().any(|item| item.tag == "v0.9.0-nightly.1"));
+        assert_eq!(
+            latest
+                .iter()
+                .filter(|item| item.tag == "v0.9.0-nightly.2")
+                .count(),
+            2
+        );
+
+        let rolling = latest_release_variants(
+            candidates.clone(),
+            crate::models::ReleaseChannel::Rolling,
+            None,
+        );
+        assert_eq!(rolling.len(), 2);
+        let historical = latest_release_variants(
+            candidates,
+            crate::models::ReleaseChannel::Any,
+            Some("v0.8.0"),
+        );
+        assert_eq!(historical.len(), 1);
+    }
+
+    #[test]
+    fn architecture_filter_excludes_known_foreign_builds_but_keeps_generic_assets() {
+        #[cfg(target_arch = "x86_64")]
+        {
+            assert!(architecture_compatible("app-linux-x86_64.AppImage"));
+            assert!(!architecture_compatible("app-linux-aarch64.AppImage"));
+            assert!(architecture_compatible("app.AppImage"));
+        }
+    }
+
+    #[test]
+    fn repository_fallback_name_does_not_use_temporary_or_asset_filename() {
+        assert_eq!(
+            UpdateEngine::downloaded_app_name(
+                "rusty-teams",
+                "rusty-teams-0.10.0-linux-x86_64.AppImage",
+                "rusty-teams-0.10.0-linux-x86_64"
+            ),
+            "Rusty Teams"
+        );
+        assert_eq!(
+            UpdateEngine::downloaded_app_name("rusty-teams", "app.AppImage", "Rusty Teams"),
+            "Rusty Teams"
+        );
+    }
 
     #[test]
     fn release_channels_filter_stable_preview_and_rolling() {

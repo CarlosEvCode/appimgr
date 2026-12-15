@@ -137,6 +137,7 @@ pub async fn run_tui(paths: AppPaths) -> anyhow::Result<()> {
                     if let ActiveModal::Install {
                         repo_loading,
                         repo_downloaded,
+                        repo_temp_dir,
                         repo_asset,
                         repo_version,
                         repo_channel,
@@ -151,9 +152,16 @@ pub async fn run_tui(paths: AppPaths) -> anyhow::Result<()> {
                         if *repo_active_request == request_id {
                             *repo_loading = false;
                             match result {
-                                Ok((file, repo, asset, tag, prerelease)) => {
+                                Ok((file, temp_dir, repo, asset, tag, prerelease)) => {
                                     match Installer::inspect_only(&file) {
                                         Ok(mut meta) => {
+                                            let repo_name =
+                                                repo.rsplit('/').next().unwrap_or(&repo);
+                                            meta.name = UpdateEngine::downloaded_app_name(
+                                                repo_name, &asset, &meta.name,
+                                            );
+                                            meta.slug =
+                                                crate::models::compact_identifier(&meta.name);
                                             *repo_version =
                                                 UpdateEngine::safe_release_version(&tag, &asset);
                                             if repo_version.is_some() {
@@ -162,6 +170,7 @@ pub async fn run_tui(paths: AppPaths) -> anyhow::Result<()> {
                                             *preview_data = Some(meta);
                                             *selected_path = Some(file.clone());
                                             *repo_downloaded = Some(file);
+                                            *repo_temp_dir = Some(temp_dir);
                                             *repository = Some(repo);
                                             *repo_asset = Some(asset);
                                             *repo_channel = UpdateEngine::infer_release_channel(
@@ -171,6 +180,7 @@ pub async fn run_tui(paths: AppPaths) -> anyhow::Result<()> {
                                         }
                                         Err(error) => {
                                             let _ = std::fs::remove_file(&file);
+                                            let _ = std::fs::remove_dir(&temp_dir);
                                             *preview_error = Some(format!(
                                                 "Downloaded asset is not a valid AppImage: {error}"
                                             ));
@@ -179,11 +189,13 @@ pub async fn run_tui(paths: AppPaths) -> anyhow::Result<()> {
                                 }
                                 Err(error) => *preview_error = Some(error),
                             }
-                        } else if let Ok((path, _, _, _, _)) = result {
+                        } else if let Ok((path, temp_dir, _, _, _, _)) = result {
                             let _ = std::fs::remove_file(path);
+                            let _ = std::fs::remove_dir(temp_dir);
                         }
-                    } else if let Ok((path, _, _, _, _)) = result {
+                    } else if let Ok((path, temp_dir, _, _, _, _)) = result {
                         let _ = std::fs::remove_file(path);
+                        let _ = std::fs::remove_dir(temp_dir);
                     }
                 }
             }
@@ -461,6 +473,7 @@ async fn handle_key_event(
             repo_selected_index,
             repo_loading,
             repo_downloaded,
+            repo_temp_dir,
             repo_asset,
             repo_version,
             repo_channel,
@@ -471,6 +484,9 @@ async fn handle_key_event(
                 if preview_data.is_some() {
                     if let Some(path) = repo_downloaded.as_ref() {
                         let _ = std::fs::remove_file(path);
+                    }
+                    if let Some(path) = repo_temp_dir.as_ref() {
+                        let _ = std::fs::remove_dir(path);
                     }
                     *preview_data = None;
                     *selected_path = None;
@@ -491,9 +507,22 @@ async fn handle_key_event(
                 KeyCode::Enter => {
                     if let Some(target) = selected_path {
                         let options = InstallOptions {
-                            custom_name: None,
-                            custom_slug: None,
+                            custom_name: Some(preview_data.as_ref().unwrap().name.clone()),
+                            custom_slug: Some(preview_data.as_ref().unwrap().slug.clone()),
                             custom_version: repo_version.clone(),
+                            custom_desktop_file_name: preview_data
+                                .as_ref()
+                                .unwrap()
+                                .desktop_file_name
+                                .clone(),
+                            custom_startup_wm_class: preview_data
+                                .as_ref()
+                                .unwrap()
+                                .startup_wm_class
+                                .clone(),
+                            custom_categories: Some(
+                                preview_data.as_ref().unwrap().categories.clone(),
+                            ),
                             github_repo: repository.clone(),
                             exec_args: Vec::new(),
                             env_vars: Vec::new(),
@@ -501,6 +530,12 @@ async fn handle_key_event(
                         };
                         match Installer::install(target, options, &state.paths) {
                             Ok(mut entry) => {
+                                if let Some(path) = repo_downloaded.as_ref() {
+                                    let _ = std::fs::remove_file(path);
+                                }
+                                if let Some(path) = repo_temp_dir.as_ref() {
+                                    let _ = std::fs::remove_dir(path);
+                                }
                                 if let (Some(repo_input), Some(asset_name)) =
                                     (repository.as_ref(), repo_asset.as_ref())
                                 {
@@ -543,6 +578,9 @@ async fn handle_key_event(
                     if let Some(path) = repo_downloaded.as_ref() {
                         let _ = std::fs::remove_file(path);
                     }
+                    if let Some(path) = repo_temp_dir.as_ref() {
+                        let _ = std::fs::remove_dir(path);
+                    }
                     *preview_data = None;
                     *selected_path = None;
                     *repo_downloaded = None;
@@ -584,7 +622,7 @@ async fn handle_key_event(
                         let tx = event_tx.clone();
                         let channel = *repo_filter_channel;
                         tokio::spawn(async move {
-                            let result = UpdateEngine::list_repo_appimages(&input, channel)
+                            let result = UpdateEngine::list_repo_appimages(&input, channel, None)
                                 .await
                                 .map_err(|e| e.to_string());
                             let _ = tx.send(AppEvent::RepositoryCatalog { request_id, result });
@@ -605,7 +643,7 @@ async fn handle_key_event(
                         let channel = *repo_filter_channel;
                         let tx = event_tx.clone();
                         tokio::spawn(async move {
-                            let result = UpdateEngine::list_repo_appimages(&input, channel)
+                            let result = UpdateEngine::list_repo_appimages(&input, channel, None)
                                 .await
                                 .map_err(|e| e.to_string());
                             let _ = tx.send(AppEvent::RepositoryCatalog { request_id, result });
@@ -622,17 +660,15 @@ async fn handle_key_event(
                         let tx = event_tx.clone();
                         tokio::spawn(async move {
                             let result = async {
-                                let file = UpdateEngine::download_repo_appimage(&candidate)
+                                let downloaded = UpdateEngine::download_repo_appimage(&candidate)
                                     .await
                                     .map_err(|e| e.to_string())?;
-                                let path = file
-                                    .into_temp_path()
-                                    .keep()
-                                    .map_err(|e| e.error.to_string())?;
+                                let (path, temp_dir) = downloaded.keep();
                                 let (host, owner, repo) = UpdateEngine::parse_git_repo(&repo_input)
                                     .ok_or_else(|| "Invalid repository URL".to_string())?;
                                 Ok((
                                     path,
+                                    temp_dir,
                                     UpdateEngine::format_git_repo(host.as_deref(), &owner, &repo),
                                     candidate.name,
                                     candidate.tag,

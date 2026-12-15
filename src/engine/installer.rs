@@ -16,6 +16,9 @@ pub struct InstallOptions {
     pub custom_name: Option<String>,
     pub custom_slug: Option<String>,
     pub custom_version: Option<String>,
+    pub custom_desktop_file_name: Option<String>,
+    pub custom_startup_wm_class: Option<String>,
+    pub custom_categories: Option<Vec<String>>,
     pub github_repo: Option<String>,
     pub exec_args: Vec<String>,
     pub env_vars: Vec<(String, String)>,
@@ -122,6 +125,7 @@ impl Installer {
             name: extracted.name,
             slug,
             version,
+            desktop_file_name: extracted.desktop_file_name,
             comment: extracted.comment,
             categories: extracted.categories,
             mime_types: extracted.mime_types,
@@ -293,8 +297,14 @@ impl Installer {
         let exec_args = options.exec_args;
 
         let wrapper_path = paths.wrapper_path(&slug);
-        let desktop_path =
-            Self::desktop_path_for(extracted.desktop_file_name.as_deref(), &slug, paths);
+        let desktop_path = Self::desktop_path_for(
+            options
+                .custom_desktop_file_name
+                .as_deref()
+                .or(extracted.desktop_file_name.as_deref()),
+            &slug,
+            paths,
+        );
         let size_bytes = fs::metadata(&target_appimage_path)
             .map(|m| m.len())
             .unwrap_or(0);
@@ -311,9 +321,11 @@ impl Installer {
             backup_path,
             wrapper_path: wrapper_path.clone(),
             desktop_path: desktop_path.clone(),
-            startup_wm_class: extracted.startup_wm_class,
+            startup_wm_class: options
+                .custom_startup_wm_class
+                .or(extracted.startup_wm_class),
             icon_path,
-            categories: extracted.categories,
+            categories: options.custom_categories.unwrap_or(extracted.categories),
             exec_args,
             env_vars: options.env_vars,
             sandboxed: options.sandboxed || paths.settings.default_sandbox,

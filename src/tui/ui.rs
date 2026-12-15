@@ -605,7 +605,7 @@ fn draw_install_modal(
     state: &AppState,
 ) {
     let t = &state.theme;
-    let modal_area = centered_rect(72, 70, area);
+    let modal_area = centered_rect(88, 82, area);
     f.render_widget(Clear, modal_area);
 
     let block = Block::default()
@@ -703,7 +703,7 @@ fn draw_install_modal(
 
     if repository_mode {
         let modal = Block::default()
-            .title(" Install from repository releases ")
+            .title(" Latest AppImage variants by release channel ")
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(t.green));
@@ -719,7 +719,7 @@ fn draw_install_modal(
         f.render_widget(modal, modal_area);
         f.render_widget(
             Paragraph::new(format!(
-                "Repository: {}  •  Channel: {:?} [F2 to change]",
+                "Repository: {}  •  Latest {:?} variants [F2 to change]",
                 repository_input, repo_filter_channel
             ))
             .block(
@@ -775,7 +775,7 @@ fn draw_install_modal(
         } else if let Some(err) = preview_error {
             err
         } else if repo_candidates.is_empty() {
-            "[Enter] Search releases  •  [F2] Channel  •  [Esc] Back"
+            "[Enter] Search latest variants  •  [F2] Channel  •  [Esc] Back"
         } else {
             "[j/k] Select asset  •  [F2] Channel  •  [Enter] Download & inspect  •  [Esc] Back"
         };

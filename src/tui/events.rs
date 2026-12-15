@@ -27,7 +27,17 @@ pub enum AppEvent {
     },
     RepositoryDownloaded {
         request_id: u64,
-        result: Result<(std::path::PathBuf, String, String, String, bool), String>,
+        result: Result<
+            (
+                std::path::PathBuf,
+                std::path::PathBuf,
+                String,
+                String,
+                String,
+                bool,
+            ),
+            String,
+        >,
     },
 }
 
