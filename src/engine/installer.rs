@@ -10,11 +10,12 @@ use anyhow::{Context, Result, anyhow};
 use chrono::Utc;
 use std::fs;
 use std::os::unix::fs::symlink;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub struct InstallOptions {
     pub custom_name: Option<String>,
     pub custom_slug: Option<String>,
+    pub custom_version: Option<String>,
     pub github_repo: Option<String>,
     pub exec_args: Vec<String>,
     pub env_vars: Vec<(String, String)>,
@@ -51,6 +52,22 @@ impl Installer {
             ));
         }
         Ok(())
+    }
+
+    fn desktop_path_for(extracted_name: Option<&str>, slug: &str, paths: &AppPaths) -> PathBuf {
+        if let Some(name) = extracted_name {
+            let candidate = Path::new(name);
+            let safe_basename = candidate.file_name().and_then(|part| part.to_str()) == Some(name)
+                && candidate.extension().and_then(|part| part.to_str()) == Some("desktop")
+                && !name.starts_with('.')
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'));
+            if safe_basename {
+                return paths.settings.desktop_dir.join(name);
+            }
+        }
+        paths.desktop_path(slug)
     }
 
     pub fn inspect_only(path: &Path) -> Result<AppImageMetadata> {
@@ -179,12 +196,25 @@ impl Installer {
             if !norm_ext.is_empty() {
                 norm_ext
             } else {
-                let norm_file = UpdateEngine::normalize_version(source_filename);
-                if !norm_file.is_empty() {
-                    norm_file
-                } else {
-                    "latest".to_string()
-                }
+                options
+                    .custom_version
+                    .as_deref()
+                    .filter(|version| {
+                        !version.is_empty()
+                            && version.bytes().all(|byte| {
+                                byte.is_ascii_alphanumeric()
+                                    || matches!(byte, b'.' | b'_' | b'+' | b'-')
+                            })
+                    })
+                    .map(str::to_string)
+                    .unwrap_or_else(|| {
+                        let norm_file = UpdateEngine::normalize_version(source_filename);
+                        if !norm_file.is_empty() {
+                            norm_file
+                        } else {
+                            "latest".to_string()
+                        }
+                    })
             }
         };
 
@@ -263,7 +293,8 @@ impl Installer {
         let exec_args = options.exec_args;
 
         let wrapper_path = paths.wrapper_path(&slug);
-        let desktop_path = paths.desktop_path(&slug);
+        let desktop_path =
+            Self::desktop_path_for(extracted.desktop_file_name.as_deref(), &slug, paths);
         let size_bytes = fs::metadata(&target_appimage_path)
             .map(|m| m.len())
             .unwrap_or(0);
@@ -280,6 +311,7 @@ impl Installer {
             backup_path,
             wrapper_path: wrapper_path.clone(),
             desktop_path: desktop_path.clone(),
+            startup_wm_class: extracted.startup_wm_class,
             icon_path,
             categories: extracted.categories,
             exec_args,
@@ -410,6 +442,7 @@ impl Installer {
 
         entry.name = metadata.name;
         entry.categories = metadata.categories;
+        entry.startup_wm_class = metadata.startup_wm_class;
         if metadata.update_source != UpdateSource::None {
             entry.update_source = metadata.update_source;
         }
@@ -418,6 +451,8 @@ impl Installer {
         let old_desktop = entry.desktop_path.clone();
         let old_icon = entry.icon_path.clone();
         Self::migrate_to_compact_layout(&mut entry, paths)?;
+        entry.desktop_path =
+            Self::desktop_path_for(extracted.desktop_file_name.as_deref(), &entry.slug, paths);
 
         if let (Some(bytes), Some(extension)) = (extracted.icon_bytes, extracted.icon_extension) {
             let icon = DesktopIntegrator::install_icon(
@@ -534,5 +569,22 @@ mod tests {
         assert!(Installer::validate_slug("../escape").is_err());
         assert!(Installer::validate_slug("my_app").is_err());
         assert!(Installer::validate_slug("").is_err());
+    }
+
+    #[test]
+    fn adopts_safe_embedded_desktop_filename() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        let mut settings = crate::config::Settings::default();
+        settings.desktop_dir = temp_dir.path().join("applications");
+        let paths = AppPaths { settings };
+
+        assert_eq!(
+            Installer::desktop_path_for(Some("rusty-teams.desktop"), "rus-t", &paths),
+            paths.settings.desktop_dir.join("rusty-teams.desktop")
+        );
+        assert_eq!(
+            Installer::desktop_path_for(Some("../escape.desktop"), "rus-t", &paths),
+            paths.desktop_path("rus-t")
+        );
     }
 }

@@ -19,6 +19,18 @@ pub enum ActiveModal {
         preview_error: Option<String>,
         preview_data: Option<crate::models::AppImageMetadata>,
         selected_path: Option<PathBuf>,
+        repository_mode: bool,
+        repository_input: String,
+        repository: Option<String>,
+        repo_candidates: Vec<crate::engine::updater::RepoAppImage>,
+        repo_selected_index: usize,
+        repo_loading: bool,
+        repo_downloaded: Option<PathBuf>,
+        repo_asset: Option<String>,
+        repo_version: Option<String>,
+        repo_channel: crate::models::ReleaseChannel,
+        repo_filter_channel: crate::models::ReleaseChannel,
+        repo_active_request: u64,
     },
     UpdateProgress {
         title: String,
@@ -59,6 +71,7 @@ pub struct AppState {
     pub should_quit: bool,
     #[allow(dead_code)]
     pub is_checking_updates: bool,
+    pub repo_request_serial: u64,
 }
 
 impl AppState {
@@ -76,6 +89,7 @@ impl AppState {
             logs: Vec::new(),
             should_quit: false,
             is_checking_updates: false,
+            repo_request_serial: 0,
         };
         // Automatically sweep dead desktop orphans (e.g. from past uninstalled apps)
         crate::engine::desktop::DesktopIntegrator::clean_all_dead_orphans(
@@ -110,6 +124,18 @@ impl AppState {
             preview_error: None,
             preview_data: None,
             selected_path: None,
+            repository_mode: false,
+            repository_input: String::new(),
+            repository: None,
+            repo_candidates: Vec::new(),
+            repo_selected_index: 0,
+            repo_loading: false,
+            repo_downloaded: None,
+            repo_asset: None,
+            repo_version: None,
+            repo_channel: crate::models::ReleaseChannel::Any,
+            repo_filter_channel: crate::models::ReleaseChannel::Any,
+            repo_active_request: 0,
         };
     }
 

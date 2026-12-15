@@ -17,6 +17,10 @@ appimgr                           # abre la interfaz TUI
 appimgr scan                      # encuentra AppImages sin gestionar
 appimgr install ~/Downloads/App.AppImage
 appimgr ./App.AppImage             # atajo: equivale a `install`
+appimgr https://github.com/owner/repo # elige un AppImage de sus releases
+appimgr browse owner/repo --channel stable
+appimgr browse owner/repo --tag v1.2.3 --asset App.AppImage --yes
+appimgr browse owner/repo --channel any --json # lista candidatos como JSON
 appimgr repair <slug>              # reconstruye icono y metadatos de una app ya instalada
 appimgr list
 appimgr --list                    # atajo para listar rápidamente
@@ -25,6 +29,19 @@ appimgr --update-all              # actualiza todas las apps disponibles
 appimgr check
 appimgr update --all
 ```
+
+Al abrir `appimgr`, pulsa `a` y luego `g` para instalar desde un repositorio.
+Pega una URL de GitHub, Gitea o Forgejo, pulsa Enter y selecciona el release y
+el asset. `F2` cambia entre canales stable, prerelease, rolling y todos. Los
+assets de otras arquitecturas permanecen visibles, marcados con `!`; `✓` indica
+una arquitectura compatible y `?` una arquitectura no identificada. La TUI descarga el asset, lo
+inspecciona y pide confirmación antes de integrarlo.
+
+La CLI acepta la URL como atajo y muestra un selector numerado si encuentra
+varios AppImages. `--tag` y `--asset` restringen la selección; `--yes` permite
+instalar solo cuando queda un único candidato. `--json` muestra los candidatos
+sin descargar. El repo y el asset elegido se guardan como fuente de actualización
+para que las siguientes comprobaciones busquen el mismo proyecto y build.
 
 Cada aplicación se guarda en `~/Applications/<slug>/`, se expone mediante un
 wrapper en `~/.local/bin/` y recibe una entrada en el menú de escritorio. La

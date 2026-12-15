@@ -21,6 +21,14 @@ pub enum AppEvent {
         update_available: bool,
         latest_version: String,
     },
+    RepositoryCatalog {
+        request_id: u64,
+        result: Result<Vec<crate::engine::updater::RepoAppImage>, String>,
+    },
+    RepositoryDownloaded {
+        request_id: u64,
+        result: Result<(std::path::PathBuf, String, String, String, bool), String>,
+    },
 }
 
 pub struct EventHandler {

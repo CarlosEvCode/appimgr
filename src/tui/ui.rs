@@ -38,6 +38,12 @@ pub fn draw(f: &mut Frame, state: &AppState) {
             preview_loading,
             preview_error,
             preview_data,
+            repository_mode,
+            repository_input,
+            repo_candidates,
+            repo_selected_index,
+            repo_loading,
+            repo_filter_channel,
             ..
         } => {
             draw_install_modal(
@@ -50,6 +56,12 @@ pub fn draw(f: &mut Frame, state: &AppState) {
                 *preview_loading,
                 preview_error.as_deref(),
                 preview_data.as_ref(),
+                *repository_mode,
+                repository_input,
+                repo_candidates,
+                *repo_selected_index,
+                *repo_loading,
+                *repo_filter_channel,
                 state,
             );
         }
@@ -584,6 +596,12 @@ fn draw_install_modal(
     preview_loading: bool,
     preview_error: Option<&str>,
     preview_data: Option<&crate::models::AppImageMetadata>,
+    repository_mode: bool,
+    repository_input: &str,
+    repo_candidates: &[crate::engine::updater::RepoAppImage],
+    repo_selected_index: usize,
+    repo_loading: bool,
+    repo_filter_channel: crate::models::ReleaseChannel,
     state: &AppState,
 ) {
     let t = &state.theme;
@@ -680,6 +698,91 @@ fn draw_install_modal(
 
         let p = Paragraph::new(lines).block(block).wrap(Wrap { trim: true });
         f.render_widget(p, modal_area);
+        return;
+    }
+
+    if repository_mode {
+        let modal = Block::default()
+            .title(" Install from repository releases ")
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(t.green));
+        let chunks = Layout::default()
+            .direction(Direction::Vertical)
+            .margin(1)
+            .constraints([
+                Constraint::Length(3),
+                Constraint::Min(5),
+                Constraint::Length(2),
+            ])
+            .split(modal_area);
+        f.render_widget(modal, modal_area);
+        f.render_widget(
+            Paragraph::new(format!(
+                "Repository: {}  •  Channel: {:?} [F2 to change]",
+                repository_input, repo_filter_channel
+            ))
+            .block(
+                Block::default()
+                    .title(" URL or owner/repo ")
+                    .borders(Borders::ALL)
+                    .border_style(Style::default().fg(t.yellow)),
+            ),
+            chunks[0],
+        );
+        let start = repo_selected_index.saturating_sub(5);
+        let items: Vec<ListItem> = repo_candidates
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(10)
+            .map(|(i, item)| {
+                let line = Line::from(format!(
+                    "{} {}  {}  [{}]  {:.1} MiB",
+                    match item.compatible_architecture {
+                        Some(true) => "✓",
+                        Some(false) => "!",
+                        None => "?",
+                    },
+                    item.tag,
+                    item.name,
+                    item.architecture_hint,
+                    item.size as f64 / 1_048_576.0
+                ));
+                let row = ListItem::new(line);
+                if i == repo_selected_index {
+                    row.style(
+                        Style::default()
+                            .bg(t.selection_bg)
+                            .fg(t.accent)
+                            .add_modifier(Modifier::BOLD),
+                    )
+                } else {
+                    row
+                }
+            })
+            .collect();
+        f.render_widget(
+            List::new(items).block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title(" Releases / AppImage assets "),
+            ),
+            chunks[1],
+        );
+        let footer = if repo_loading {
+            "⏳ Querying / downloading repository asset…"
+        } else if let Some(err) = preview_error {
+            err
+        } else if repo_candidates.is_empty() {
+            "[Enter] Search releases  •  [F2] Channel  •  [Esc] Back"
+        } else {
+            "[j/k] Select asset  •  [F2] Channel  •  [Enter] Download & inspect  •  [Esc] Back"
+        };
+        f.render_widget(
+            Paragraph::new(footer).alignment(Alignment::Center),
+            chunks[2],
+        );
         return;
     }
 

@@ -110,6 +110,82 @@ pub async fn run_tui(paths: AppPaths) -> anyhow::Result<()> {
                         state.log(msg);
                     }
                 }
+                AppEvent::RepositoryCatalog { request_id, result } => {
+                    if let ActiveModal::Install {
+                        repo_loading,
+                        repo_candidates,
+                        repo_selected_index,
+                        preview_error,
+                        repo_active_request,
+                        ..
+                    } = &mut state.active_modal
+                    {
+                        if *repo_active_request == request_id {
+                            *repo_loading = false;
+                            match result {
+                                Ok(items) => {
+                                    *repo_candidates = items;
+                                    *repo_selected_index = 0;
+                                    *preview_error = None;
+                                }
+                                Err(error) => *preview_error = Some(error),
+                            }
+                        }
+                    }
+                }
+                AppEvent::RepositoryDownloaded { request_id, result } => {
+                    if let ActiveModal::Install {
+                        repo_loading,
+                        repo_downloaded,
+                        repo_asset,
+                        repo_version,
+                        repo_channel,
+                        repository,
+                        preview_error,
+                        preview_data,
+                        selected_path,
+                        repo_active_request,
+                        ..
+                    } = &mut state.active_modal
+                    {
+                        if *repo_active_request == request_id {
+                            *repo_loading = false;
+                            match result {
+                                Ok((file, repo, asset, tag, prerelease)) => {
+                                    match Installer::inspect_only(&file) {
+                                        Ok(mut meta) => {
+                                            *repo_version =
+                                                UpdateEngine::safe_release_version(&tag, &asset);
+                                            if repo_version.is_some() {
+                                                meta.version = repo_version.clone();
+                                            }
+                                            *preview_data = Some(meta);
+                                            *selected_path = Some(file.clone());
+                                            *repo_downloaded = Some(file);
+                                            *repository = Some(repo);
+                                            *repo_asset = Some(asset);
+                                            *repo_channel = UpdateEngine::infer_release_channel(
+                                                &tag, prerelease,
+                                            );
+                                            *preview_error = None;
+                                        }
+                                        Err(error) => {
+                                            let _ = std::fs::remove_file(&file);
+                                            *preview_error = Some(format!(
+                                                "Downloaded asset is not a valid AppImage: {error}"
+                                            ));
+                                        }
+                                    }
+                                }
+                                Err(error) => *preview_error = Some(error),
+                            }
+                        } else if let Ok((path, _, _, _, _)) = result {
+                            let _ = std::fs::remove_file(path);
+                        }
+                    } else if let Ok((path, _, _, _, _)) = result {
+                        let _ = std::fs::remove_file(path);
+                    }
+                }
             }
         }
     }
@@ -378,12 +454,33 @@ async fn handle_key_event(
             preview_error,
             preview_data,
             selected_path,
+            repository_mode,
+            repository_input,
+            repository,
+            repo_candidates,
+            repo_selected_index,
+            repo_loading,
+            repo_downloaded,
+            repo_asset,
+            repo_version,
+            repo_channel,
+            repo_filter_channel,
+            repo_active_request,
         } => match code {
             KeyCode::Esc => {
                 if preview_data.is_some() {
+                    if let Some(path) = repo_downloaded.as_ref() {
+                        let _ = std::fs::remove_file(path);
+                    }
                     *preview_data = None;
                     *selected_path = None;
+                    *repo_downloaded = None;
                     *preview_error = None;
+                } else if *repository_mode && !repo_candidates.is_empty() {
+                    repo_candidates.clear();
+                    *repository = None;
+                    *repo_active_request = 0;
+                    *repo_loading = false;
                 } else if *is_manual_mode {
                     *is_manual_mode = false;
                 } else {
@@ -396,13 +493,42 @@ async fn handle_key_event(
                         let options = InstallOptions {
                             custom_name: None,
                             custom_slug: None,
-                            github_repo: None,
+                            custom_version: repo_version.clone(),
+                            github_repo: repository.clone(),
                             exec_args: Vec::new(),
                             env_vars: Vec::new(),
                             sandboxed: false,
                         };
                         match Installer::install(target, options, &state.paths) {
-                            Ok(entry) => {
+                            Ok(mut entry) => {
+                                if let (Some(repo_input), Some(asset_name)) =
+                                    (repository.as_ref(), repo_asset.as_ref())
+                                {
+                                    if let Some((host, owner, repo)) =
+                                        UpdateEngine::parse_git_repo(repo_input)
+                                    {
+                                        entry.update_source =
+                                            crate::models::UpdateSource::GithubRelease {
+                                                host,
+                                                owner,
+                                                repo,
+                                                asset_pattern: Some(regex::escape(asset_name)),
+                                                channel: *repo_channel,
+                                            };
+                                        match RegistryStorage::load(&state.paths.settings.registry_path) {
+                                            Ok(mut registry) => {
+                                                registry.upsert(entry.clone());
+                                                if let Err(error) = RegistryStorage::save(
+                                                    &state.paths.settings.registry_path,
+                                                    &registry,
+                                                ) {
+                                                    state.log(format!("Installed, but could not save repository update settings: {error}"));
+                                                }
+                                            }
+                                            Err(error) => state.log(format!("Installed, but could not load registry to save repository update settings: {error}")),
+                                        }
+                                    }
+                                }
                                 state.log(format!("Successfully integrated {}!", entry.name));
                                 state.reload_registry();
                                 state.active_modal = ActiveModal::None;
@@ -414,13 +540,110 @@ async fn handle_key_event(
                     }
                 }
                 KeyCode::Backspace => {
+                    if let Some(path) = repo_downloaded.as_ref() {
+                        let _ = std::fs::remove_file(path);
+                    }
                     *preview_data = None;
                     *selected_path = None;
+                    *repo_downloaded = None;
                     *preview_error = None;
                 }
                 _ => {}
             },
             _ if !*is_manual_mode => match code {
+                KeyCode::Char('g') if !*repository_mode => {
+                    *repository_mode = true;
+                    *repo_candidates = Vec::new();
+                    *repository = None;
+                    *preview_error = None;
+                }
+                KeyCode::Char('j') | KeyCode::Down
+                    if *repository_mode && !repo_candidates.is_empty() =>
+                {
+                    *repo_selected_index = (*repo_selected_index + 1) % repo_candidates.len();
+                }
+                KeyCode::Char('k') | KeyCode::Up
+                    if *repository_mode && !repo_candidates.is_empty() =>
+                {
+                    *repo_selected_index = if *repo_selected_index == 0 {
+                        repo_candidates.len() - 1
+                    } else {
+                        *repo_selected_index - 1
+                    };
+                }
+                KeyCode::Enter if *repository_mode && repo_candidates.is_empty() => {
+                    let input = repository_input.trim().to_string();
+                    if input.is_empty() {
+                        *preview_error = Some("Enter a repository URL or owner/repo".to_string());
+                    } else {
+                        *repo_loading = true;
+                        *preview_error = None;
+                        state.repo_request_serial = state.repo_request_serial.wrapping_add(1);
+                        let request_id = state.repo_request_serial;
+                        *repo_active_request = request_id;
+                        let tx = event_tx.clone();
+                        let channel = *repo_filter_channel;
+                        tokio::spawn(async move {
+                            let result = UpdateEngine::list_repo_appimages(&input, channel)
+                                .await
+                                .map_err(|e| e.to_string());
+                            let _ = tx.send(AppEvent::RepositoryCatalog { request_id, result });
+                        });
+                    }
+                }
+                KeyCode::F(2) if *repository_mode => {
+                    *repo_filter_channel = repo_filter_channel.next();
+                    repo_candidates.clear();
+                    *repo_selected_index = 0;
+                    *preview_error = None;
+                    let input = repository_input.trim().to_string();
+                    if !input.is_empty() {
+                        *repo_loading = true;
+                        state.repo_request_serial = state.repo_request_serial.wrapping_add(1);
+                        let request_id = state.repo_request_serial;
+                        *repo_active_request = request_id;
+                        let channel = *repo_filter_channel;
+                        let tx = event_tx.clone();
+                        tokio::spawn(async move {
+                            let result = UpdateEngine::list_repo_appimages(&input, channel)
+                                .await
+                                .map_err(|e| e.to_string());
+                            let _ = tx.send(AppEvent::RepositoryCatalog { request_id, result });
+                        });
+                    }
+                }
+                KeyCode::Enter if *repository_mode && !repo_candidates.is_empty() => {
+                    if let Some(candidate) = repo_candidates.get(*repo_selected_index).cloned() {
+                        let repo_input = repository_input.clone();
+                        *repo_loading = true;
+                        state.repo_request_serial = state.repo_request_serial.wrapping_add(1);
+                        let request_id = state.repo_request_serial;
+                        *repo_active_request = request_id;
+                        let tx = event_tx.clone();
+                        tokio::spawn(async move {
+                            let result = async {
+                                let file = UpdateEngine::download_repo_appimage(&candidate)
+                                    .await
+                                    .map_err(|e| e.to_string())?;
+                                let path = file
+                                    .into_temp_path()
+                                    .keep()
+                                    .map_err(|e| e.error.to_string())?;
+                                let (host, owner, repo) = UpdateEngine::parse_git_repo(&repo_input)
+                                    .ok_or_else(|| "Invalid repository URL".to_string())?;
+                                Ok((
+                                    path,
+                                    UpdateEngine::format_git_repo(host.as_deref(), &owner, &repo),
+                                    candidate.name,
+                                    candidate.tag,
+                                    candidate.prerelease,
+                                ))
+                            }
+                            .await;
+                            let _ = tx.send(AppEvent::RepositoryDownloaded { request_id, result });
+                        });
+                    }
+                }
                 KeyCode::Char('j') | KeyCode::Down => {
                     if !discovered_files.is_empty() {
                         *selected_file_index = (*selected_file_index + 1) % discovered_files.len();
@@ -437,6 +660,14 @@ async fn handle_key_event(
                 }
                 KeyCode::Char('m') | KeyCode::Tab | KeyCode::Char('/') => {
                     *is_manual_mode = true;
+                }
+                KeyCode::Backspace if *repository_mode => {
+                    repository_input.pop();
+                    *preview_error = None;
+                }
+                KeyCode::Char(c) if *repository_mode && repo_candidates.is_empty() => {
+                    repository_input.push(c);
+                    *preview_error = None;
                 }
                 KeyCode::Enter => {
                     if let Some(item) = discovered_files.get(*selected_file_index) {

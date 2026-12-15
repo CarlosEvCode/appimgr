@@ -11,6 +11,7 @@ use config::AppPaths;
 use engine::installer::{InstallOptions, Installer};
 use engine::registry::RegistryStorage;
 use engine::updater::UpdateEngine;
+use models::{ReleaseChannel, UpdateSource};
 use std::process;
 
 fn cell(value: &str, width: usize) -> String {
@@ -81,6 +82,7 @@ async fn main() -> Result<()> {
             let options = InstallOptions {
                 custom_name: args.name,
                 custom_slug: args.slug,
+                custom_version: None,
                 github_repo: args.github_repo,
                 exec_args,
                 env_vars: Vec::new(),
@@ -106,6 +108,117 @@ async fn main() -> Result<()> {
                     eprintln!("❌ Installation failed: {}", e);
                     process::exit(1);
                 }
+            }
+        }
+        Some(Commands::Browse(args)) => {
+            let channel = match args.channel.to_ascii_lowercase().as_str() {
+                "stable" => ReleaseChannel::Stable,
+                "pre" | "prerelease" | "pre-release" => ReleaseChannel::PreRelease,
+                "rolling" | "nightly" => ReleaseChannel::Rolling,
+                "any" | "all" => ReleaseChannel::Any,
+                other => anyhow::bail!(
+                    "Unknown channel '{other}'. Use stable, prerelease, rolling, or any."
+                ),
+            };
+            let (host, owner, repo) =
+                UpdateEngine::parse_git_repo(&args.repository).ok_or_else(|| {
+                    anyhow!("Invalid repository URL. Use https://host/owner/repo or owner/repo.")
+                })?;
+            let mut candidates =
+                UpdateEngine::list_repo_appimages(&args.repository, channel).await?;
+            if let Some(tag) = &args.tag {
+                candidates.retain(|candidate| &candidate.tag == tag);
+            }
+            if let Some(asset) = &args.asset {
+                candidates.retain(|candidate| &candidate.name == asset);
+            }
+            if candidates.is_empty() {
+                anyhow::bail!("No AppImage candidates matched the requested release/asset.");
+            }
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&candidates)?);
+            } else {
+                for (i, item) in candidates.iter().enumerate() {
+                    println!(
+                        "{:>2}. {} {:<30} {:<18} {:<12} {:>8.1} MiB  {}",
+                        i + 1,
+                        match item.compatible_architecture {
+                            Some(true) => "✓",
+                            Some(false) => "!",
+                            None => "?",
+                        },
+                        cell(&item.tag, 24),
+                        cell(&item.name, 38),
+                        item.architecture_hint,
+                        item.size as f64 / 1_048_576.0,
+                        item.published_at.as_deref().unwrap_or("date unknown")
+                    );
+                }
+                let selected = if candidates.len() == 1 {
+                    0
+                } else if args.yes {
+                    anyhow::bail!(
+                        "{} assets match; use --tag and/or --asset to select exactly one.",
+                        candidates.len()
+                    );
+                } else {
+                    use std::io::IsTerminal;
+                    use std::io::{self, Write};
+                    if !io::stdin().is_terminal() {
+                        anyhow::bail!(
+                            "Multiple candidates found but stdin is not interactive; select with --tag and --asset."
+                        );
+                    }
+                    print!("Select AppImage (1-{}, or q to cancel): ", candidates.len());
+                    io::stdout().flush()?;
+                    let mut input = String::new();
+                    io::stdin().read_line(&mut input)?;
+                    let choice: usize = input
+                        .trim()
+                        .parse()
+                        .map_err(|_| anyhow!("Installation cancelled or invalid selection"))?;
+                    if choice == 0 || choice > candidates.len() {
+                        anyhow::bail!("Selection out of range");
+                    }
+                    choice - 1
+                };
+                let candidate = &candidates[selected];
+                let install_channel =
+                    UpdateEngine::infer_release_channel(&candidate.tag, candidate.prerelease);
+                println!("Downloading {} ({})...", candidate.name, candidate.tag);
+                let file = UpdateEngine::download_repo_appimage(candidate).await?;
+                let repo_source = UpdateEngine::format_git_repo(host.as_deref(), &owner, &repo);
+                let options = InstallOptions {
+                    custom_name: None,
+                    custom_slug: None,
+                    custom_version: UpdateEngine::safe_release_version(
+                        &candidate.tag,
+                        &candidate.name,
+                    ),
+                    github_repo: Some(repo_source),
+                    exec_args: Vec::new(),
+                    env_vars: Vec::new(),
+                    sandboxed: paths.settings.default_sandbox,
+                };
+                let mut entry = Installer::install(file.path(), options, &paths)?;
+                entry.update_source = UpdateSource::GithubRelease {
+                    host: host.clone(),
+                    owner: owner.clone(),
+                    repo: repo.clone(),
+                    asset_pattern: Some(regex::escape(&candidate.name)),
+                    channel: install_channel,
+                };
+                let mut registry = RegistryStorage::load(&paths.settings.registry_path)?;
+                registry.upsert(entry.clone());
+                RegistryStorage::save(&paths.settings.registry_path, &registry)?;
+                println!(
+                    "✔ Successfully installed '{}' (v{})",
+                    entry.name, entry.version
+                );
+                println!(
+                    "  Launcher: {:?}\n  Desktop:  {:?}",
+                    entry.wrapper_path, entry.desktop_path
+                );
             }
         }
         Some(Commands::List(args)) => {

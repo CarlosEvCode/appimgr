@@ -1,6 +1,6 @@
 [package]
 name = "appimgr"
-version = "0.1.0"
+version = "0.1.2"
 edition = "2024"
 authors = ["EvCode"]
 description = "Fast terminal AppImage manager and updater for Linux"

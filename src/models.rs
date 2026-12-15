@@ -143,6 +143,8 @@ pub struct AppEntry {
     pub backup_path: Option<PathBuf>,
     pub wrapper_path: PathBuf,
     pub desktop_path: PathBuf,
+    #[serde(default)]
+    pub startup_wm_class: Option<String>,
     pub icon_path: Option<PathBuf>,
     pub categories: Vec<String>,
     pub exec_args: Vec<String>,

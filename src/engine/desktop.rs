@@ -78,14 +78,16 @@ Comment={name} (managed by appimgr)
 Categories={categories}
 Terminal=false
 StartupNotify=true
-StartupWMClass={slug}
+StartupWMClass={startup_wm_class}
+X-AppImage-Integrate=false
 X-Appimgr-Managed=true
 "#,
             name = Self::desktop_value(&entry.name),
             exec = Self::desktop_value(&exec_field),
             icon = Self::desktop_value(&icon_field),
             categories = categories_str,
-            slug = entry.slug
+            startup_wm_class =
+                Self::desktop_value(entry.startup_wm_class.as_deref().unwrap_or(&entry.slug),)
         );
 
         if let Some(parent) = desktop_file_path.parent() {

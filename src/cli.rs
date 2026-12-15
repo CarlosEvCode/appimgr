@@ -46,6 +46,13 @@ pub fn normalize_args(mut args: Vec<OsString>) -> Vec<OsString> {
     let path = PathBuf::from(first_arg);
     if !first_arg.to_string_lossy().starts_with('-') && path.is_file() {
         args.insert(1, OsString::from("install"));
+    } else if let Some(value) = first_arg.to_str() {
+        if value.contains("github.com/")
+            || value.contains("/releases")
+            || value.matches('/').count() >= 1
+        {
+            args.insert(1, OsString::from("browse"));
+        }
     }
     args
 }
@@ -54,6 +61,9 @@ pub fn normalize_args(mut args: Vec<OsString>) -> Vec<OsString> {
 pub enum Commands {
     /// Install and integrate an AppImage
     Install(InstallArgs),
+
+    /// Browse AppImage assets in a repository's releases and install one
+    Browse(BrowseArgs),
 
     /// Check for updates and download latest versions
     Update(UpdateArgs),
@@ -87,6 +97,32 @@ pub enum Commands {
 
     /// Update appimgr itself from the latest GitHub release
     SelfUpdate,
+}
+
+#[derive(Debug, Args)]
+pub struct BrowseArgs {
+    /// Repository URL or owner/repo
+    pub repository: String,
+
+    /// Release channel: stable, prerelease, rolling, or any
+    #[arg(long, default_value = "any")]
+    pub channel: String,
+
+    /// Restrict candidates to this release tag
+    #[arg(long)]
+    pub tag: Option<String>,
+
+    /// Select an asset by exact filename
+    #[arg(long)]
+    pub asset: Option<String>,
+
+    /// Install without interactive selection (requires a unique result)
+    #[arg(long, short = 'y')]
+    pub yes: bool,
+
+    /// Only list matching candidates as JSON
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -227,6 +263,25 @@ mod tests {
     fn known_command_is_left_unchanged() {
         let args = normalize_args(vec![OsString::from("appimgr"), OsString::from("list")]);
         assert_eq!(args[1], "list");
+    }
+
+    #[test]
+    fn repository_urls_become_browse_command() {
+        let args = normalize_args(vec![
+            OsString::from("appimgr"),
+            OsString::from("https://github.com/owner/project"),
+            OsString::from("--channel"),
+            OsString::from("stable"),
+        ]);
+        assert_eq!(args[1], "browse");
+        let parsed = Cli::try_parse_from(args).unwrap();
+        assert!(matches!(parsed.command, Some(Commands::Browse(_))));
+
+        let short = normalize_args(vec![
+            OsString::from("appimgr"),
+            OsString::from("owner/project"),
+        ]);
+        assert_eq!(short[1], "browse");
     }
 
     #[test]

@@ -25,6 +25,19 @@ pub struct GithubRelease {
     pub assets: Vec<GithubReleaseAsset>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RepoAppImage {
+    pub name: String,
+    pub tag: String,
+    pub release_name: String,
+    pub prerelease: bool,
+    pub published_at: Option<String>,
+    pub size: u64,
+    pub download_url: String,
+    pub architecture_hint: String,
+    pub compatible_architecture: Option<bool>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UpdateCheckResult {
     pub update_available: bool,
@@ -37,6 +50,160 @@ pub struct UpdateCheckResult {
 pub struct UpdateEngine;
 
 impl UpdateEngine {
+    pub async fn list_repo_appimages(
+        repo_input: &str,
+        channel: crate::models::ReleaseChannel,
+    ) -> Result<Vec<RepoAppImage>> {
+        let (host, owner, repo) = Self::parse_git_repo(repo_input).ok_or_else(|| {
+            anyhow!("Expected a repository URL or owner/repo, got '{repo_input}'")
+        })?;
+        let custom = host
+            .as_deref()
+            .filter(|h| *h != "github.com" && *h != "api.github.com");
+        let url = if let Some(host) = custom {
+            format!("https://{host}/api/v1/repos/{owner}/{repo}/releases?limit=50")
+        } else {
+            format!("https://api.github.com/repos/{owner}/{repo}/releases?per_page=50")
+        };
+        let client = reqwest::Client::builder()
+            .user_agent("appimgr/0.1.0")
+            .timeout(std::time::Duration::from_secs(30))
+            .build()?;
+        let response = client
+            .get(&url)
+            .header("Accept", "application/vnd.github.v3+json")
+            .send()
+            .await
+            .with_context(|| format!("Failed to query repository releases at {url}"))?;
+        if !response.status().is_success() {
+            anyhow::bail!(
+                "Release API returned status {} for {owner}/{repo}",
+                response.status()
+            );
+        }
+        let releases = response
+            .json::<Vec<GithubRelease>>()
+            .await
+            .context("Could not parse repository releases")?;
+        let mut catalog = Vec::new();
+        for release in releases.into_iter().take(50) {
+            if !matches_channel(&release, channel) {
+                continue;
+            }
+            for asset in release
+                .assets
+                .iter()
+                .filter(|a| a.name.to_ascii_lowercase().ends_with(".appimage"))
+            {
+                let lower = asset.name.to_ascii_lowercase();
+                let architecture_hint = if lower.contains("aarch64") || lower.contains("arm64") {
+                    "aarch64"
+                } else if lower.contains("armv7") {
+                    "armv7"
+                } else if lower.contains("x86_64")
+                    || lower.contains("x86-64")
+                    || lower.contains("amd64")
+                    || lower.contains("x64")
+                {
+                    "x86_64"
+                } else {
+                    "unspecified"
+                };
+                let compatible_architecture = match architecture_hint {
+                    "x86_64" => Some(cfg!(target_arch = "x86_64")),
+                    "aarch64" => Some(cfg!(target_arch = "aarch64")),
+                    "armv7" => Some(cfg!(target_arch = "arm")),
+                    _ => None,
+                };
+                catalog.push(RepoAppImage {
+                    name: asset.name.clone(),
+                    tag: release.tag_name.clone(),
+                    release_name: release
+                        .name
+                        .clone()
+                        .unwrap_or_else(|| release.tag_name.clone()),
+                    prerelease: release.prerelease,
+                    published_at: release.published_at.clone(),
+                    size: asset.size,
+                    download_url: asset.browser_download_url.clone(),
+                    architecture_hint: architecture_hint.to_string(),
+                    compatible_architecture,
+                });
+            }
+        }
+        catalog.sort_by(|a, b| {
+            b.published_at
+                .cmp(&a.published_at)
+                .then_with(|| a.tag.cmp(&b.tag))
+        });
+        if catalog.is_empty() {
+            anyhow::bail!("No AppImage assets found in the selected releases of {owner}/{repo}");
+        }
+        Ok(catalog)
+    }
+
+    pub async fn download_repo_appimage(
+        candidate: &RepoAppImage,
+    ) -> Result<tempfile::NamedTempFile> {
+        if !candidate.name.to_ascii_lowercase().ends_with(".appimage")
+            || candidate.name.contains('/')
+            || candidate.name.contains('\\')
+        {
+            anyhow::bail!("Unsafe AppImage asset name");
+        }
+        const MAX_SIZE: u64 = 4 * 1024 * 1024 * 1024;
+        if candidate.size > MAX_SIZE {
+            anyhow::bail!("Asset is larger than the 4 GiB safety limit");
+        }
+        let asset_url = url::Url::parse(&candidate.download_url)
+            .context("Release API returned an invalid asset URL")?;
+        if asset_url.scheme() != "https" || asset_url.host_str().is_none() {
+            anyhow::bail!("AppImage download URL must use HTTPS");
+        }
+        let response = reqwest::Client::builder()
+            .user_agent("appimgr/0.1.0")
+            .timeout(std::time::Duration::from_secs(300))
+            .build()?
+            .get(&candidate.download_url)
+            .send()
+            .await
+            .context("Failed to download AppImage asset")?;
+        if response.url().scheme() != "https" {
+            anyhow::bail!("AppImage download redirected away from HTTPS");
+        }
+        if !response.status().is_success() {
+            anyhow::bail!("Asset download returned HTTP {}", response.status());
+        }
+        if response
+            .content_length()
+            .is_some_and(|size| size > MAX_SIZE)
+        {
+            anyhow::bail!("Asset is larger than the 4 GiB safety limit");
+        }
+        let mut file = tempfile::Builder::new()
+            .prefix("appimgr-")
+            .suffix(".AppImage")
+            .tempfile()?;
+        use std::io::Write;
+        let mut response = response;
+        let mut downloaded = 0u64;
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .context("Failed while downloading AppImage asset")?
+        {
+            downloaded = downloaded.saturating_add(chunk.len() as u64);
+            if downloaded > MAX_SIZE {
+                anyhow::bail!("Asset is larger than the 4 GiB safety limit");
+            }
+            file.write_all(&chunk)?;
+        }
+        use std::os::unix::fs::PermissionsExt;
+        file.as_file()
+            .set_permissions(std::fs::Permissions::from_mode(0o755))?;
+        Ok(file)
+    }
+
     pub async fn check_update(entry: &AppEntry) -> Result<UpdateCheckResult> {
         let current_version = entry.version.clone();
 
@@ -393,6 +560,48 @@ impl UpdateEngine {
         }
 
         tag.trim_start_matches('v').to_string()
+    }
+
+    pub fn safe_release_version(tag: &str, asset_name: &str) -> Option<String> {
+        let version = Self::extract_version_from_release(tag, asset_name);
+        (!version.is_empty()
+            && version.bytes().all(|byte| {
+                byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'+' | b'-')
+            }))
+        .then_some(version)
+    }
+
+    pub fn infer_release_channel(tag: &str, prerelease: bool) -> crate::models::ReleaseChannel {
+        let tag = tag.to_ascii_lowercase();
+        let tokens: Vec<&str> = tag
+            .split(|character: char| !character.is_ascii_alphanumeric())
+            .filter(|token| !token.is_empty())
+            .collect();
+        if [
+            "latest",
+            "continuous",
+            "rolling",
+            "nightly",
+            "master",
+            "main",
+            "dev",
+        ]
+        .iter()
+        .any(|name| tokens.contains(name))
+        {
+            crate::models::ReleaseChannel::Rolling
+        } else if prerelease
+            || ["-rc", "-beta", "-alpha", "-preview"]
+                .iter()
+                .any(|marker| tag.contains(marker))
+            || ["rc", "beta", "alpha", "preview"]
+                .iter()
+                .any(|name| tokens.contains(name))
+        {
+            crate::models::ReleaseChannel::PreRelease
+        } else {
+            crate::models::ReleaseChannel::Stable
+        }
     }
 
     pub fn parse_git_repo(input: &str) -> Option<(Option<String>, String, String)> {
@@ -869,9 +1078,74 @@ impl UpdateEngine {
     }
 }
 
+fn matches_channel(release: &GithubRelease, channel: crate::models::ReleaseChannel) -> bool {
+    match channel {
+        crate::models::ReleaseChannel::Any => true,
+        requested => {
+            UpdateEngine::infer_release_channel(&release.tag_name, release.prerelease) == requested
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_channels_filter_stable_preview_and_rolling() {
+        let make_release = |tag: &str, prerelease| GithubRelease {
+            tag_name: tag.to_string(),
+            name: None,
+            prerelease,
+            published_at: None,
+            assets: Vec::new(),
+        };
+        let stable = make_release("v1.2.3", false);
+        let beta = make_release("v1.3.0-beta.1", false);
+        let nightly = make_release("nightly-linux", false);
+        let flagged_preview = make_release("build-42", true);
+
+        assert!(matches_channel(
+            &stable,
+            crate::models::ReleaseChannel::Stable
+        ));
+        assert!(!matches_channel(
+            &beta,
+            crate::models::ReleaseChannel::Stable
+        ));
+        assert!(matches_channel(
+            &beta,
+            crate::models::ReleaseChannel::PreRelease
+        ));
+        assert!(matches_channel(
+            &nightly,
+            crate::models::ReleaseChannel::Rolling
+        ));
+        assert!(matches_channel(
+            &flagged_preview,
+            crate::models::ReleaseChannel::PreRelease
+        ));
+        assert!(!matches_channel(
+            &make_release("device-v1", false),
+            crate::models::ReleaseChannel::Rolling
+        ));
+    }
+
+    #[test]
+    fn safe_release_version_uses_tag_or_asset_and_rejects_paths() {
+        assert_eq!(
+            UpdateEngine::safe_release_version("v1.2.3", "app.AppImage"),
+            Some("1.2.3".to_string())
+        );
+        assert_eq!(
+            UpdateEngine::safe_release_version("continuous", "app-2.4.0-x86_64.AppImage"),
+            Some("2.4.0".to_string())
+        );
+        assert_eq!(
+            UpdateEngine::safe_release_version("refs/heads/main", "app.AppImage"),
+            None
+        );
+    }
 
     #[test]
     fn test_is_newer_version() {
@@ -913,6 +1187,7 @@ mod tests {
             backup_path: None,
             wrapper_path: PathBuf::from("/tmp/duckstation"),
             desktop_path: PathBuf::from("/tmp/duckstation.desktop"),
+            startup_wm_class: None,
             icon_path: Some(PathBuf::from("/tmp/duckstation.png")),
             categories: vec![],
             exec_args: vec![],
@@ -961,6 +1236,7 @@ mod tests {
             backup_path: None,
             wrapper_path: PathBuf::from("/tmp/pcsx2"),
             desktop_path: PathBuf::from("/tmp/pcsx2.desktop"),
+            startup_wm_class: None,
             icon_path: None,
             categories: vec![],
             exec_args: vec![],
@@ -993,6 +1269,7 @@ mod tests {
             backup_path: None,
             wrapper_path: PathBuf::from("/tmp/eden"),
             desktop_path: PathBuf::from("/tmp/eden.desktop"),
+            startup_wm_class: None,
             icon_path: None,
             categories: vec![],
             exec_args: vec![],
@@ -1025,6 +1302,7 @@ mod tests {
             backup_path: None,
             wrapper_path: PathBuf::from("/tmp/eden"),
             desktop_path: PathBuf::from("/tmp/eden.desktop"),
+            startup_wm_class: None,
             icon_path: None,
             categories: vec![],
             exec_args: vec![],

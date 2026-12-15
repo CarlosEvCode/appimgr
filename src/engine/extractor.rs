@@ -17,6 +17,7 @@ pub struct ExtractedMetadata {
     pub icon_bytes: Option<Vec<u8>>,
     pub icon_extension: Option<String>,
     pub desktop_file_content: Option<String>,
+    pub desktop_file_name: Option<String>,
     pub github_repo_hint: Option<String>,
 }
 
@@ -64,6 +65,7 @@ impl AppImageExtractor {
 
         // Find .desktop file
         let mut desktop_content = None;
+        let mut desktop_file_name = None;
         let mut name = None;
         let mut version = None;
         let mut comment = None;
@@ -81,6 +83,10 @@ impl AppImageExtractor {
             if path.extension().and_then(|s| s.to_str()) == Some("desktop") {
                 if let Ok(content) = fs::read_to_string(path) {
                     desktop_content = Some(content.clone());
+                    desktop_file_name = path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .map(str::to_string);
                     Self::parse_desktop_entries(
                         &content,
                         &mut name,
@@ -140,6 +146,7 @@ impl AppImageExtractor {
             icon_bytes,
             icon_extension,
             desktop_file_content: desktop_content,
+            desktop_file_name,
             github_repo_hint,
         })
     }
